@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lexicard — Словарь и запоминание английских слов</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+    <div class="container topbar-inner">
+        <div class="brand">
+            <span class="brand-mark">Lx</span>
+            <div>
+                <div class="brand-title">Lexicard</div>
+                <div class="brand-sub">Контекстный словарь и повторение</div>
+            </div>
+        </div>
+        <nav class="tabs" aria-label="Режимы">
+            <button class="tab-btn active" data-tab="library">Словарь <span class="badge" id="stat-total">0</span></button>
+            <button class="tab-btn" data-tab="review">Повторение <span class="badge badge-accent" id="stat-due">0</span></button>
+        </nav>
+    </div>
+</header>
+
+<main class="container main-wrap">
+    <!-- TAB: LIBRARY -->
+    <section id="tab-library" class="tab-panel active">
+        <form id="add-form" class="add-box" autocomplete="off">
+            <div class="add-input-wrap">
+                <input
+                    id="word-input"
+                    type="text"
+                    placeholder="Введите слово или фразу (например: reason, went, give up, make up for)..."
+                    required
+                    minlength="1"
+                    maxlength="200"
+                >
+                <button type="submit" id="add-btn" class="btn btn-primary">
+                    <span class="btn-label">Найти и добавить</span>
+                </button>
+            </div>
+            <div id="add-feedback" class="feedback hidden" role="status"></div>
+            <div id="suggestions-box" class="suggestions-box hidden"></div>
+        </form>
+
+        <div id="active-card-container" class="active-card-wrap hidden"></div>
+
+        <div class="library-controls">
+            <input id="filter-input" type="search" class="filter-input" placeholder="Поиск по сохранённым словам...">
+            <div class="filter-pills" id="filter-pills">
+                <button type="button" class="pill active" data-filter="all">Все</button>
+                <button type="button" class="pill" data-filter="due">Повторить</button>
+                <button type="button" class="pill" data-filter="weak">Сложные</button>
+                <button type="button" class="pill" data-filter="good">Хорошо знаю</button>
+            </div>
+        </div>
+
+        <div id="word-list" class="word-grid"></div>
+        <div id="library-empty" class="empty-state hidden">
+            Пока нет сохранённых слов. Введите первое слово или фразовый глагол выше — мы соберём значения, примеры и связи из открытых словарей.
+        </div>
+    </section>
+
+    <!-- TAB: REVIEW -->
+    <section id="tab-review" class="tab-panel">
+        <div class="stats-strip" id="review-stats"></div>
+        <div id="review-stage" class="review-stage"></div>
+    </section>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

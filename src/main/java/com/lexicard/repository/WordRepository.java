@@ -1,0 +1,46 @@
+package com.lexicard.repository;
+
+import com.lexicard.model.ReviewRating;
+import com.lexicard.model.WordEntity;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+public interface WordRepository extends JpaRepository<WordEntity, Long> {
+
+    Optional<WordEntity> findByHeadwordIgnoreCase(String headword);
+
+    List<WordEntity> findAllByOrderByCreatedAtDesc();
+
+    @Query("""
+        SELECT w FROM WordEntity w
+        WHERE LOWER(w.headword) LIKE LOWER(CONCAT('%', :q, '%'))
+           OR LOWER(COALESCE(w.note, '')) LIKE LOWER(CONCAT('%', :q, '%'))
+        ORDER BY w.createdAt DESC
+        """)
+    List<WordEntity> search(@Param("q") String q);
+
+    @Query("""
+        SELECT w FROM WordEntity w
+        WHERE w.nextReviewAt <= :now
+        ORDER BY w.masteryScore ASC, w.forgotCount DESC, w.nextReviewAt ASC, w.id ASC
+        """)
+    List<WordEntity> findDueForReview(@Param("now") Instant now, Pageable pageable);
+
+    @Query("""
+        SELECT w FROM WordEntity w
+        ORDER BY w.masteryScore ASC, w.forgotCount DESC, w.nextReviewAt ASC, w.id ASC
+        """)
+    List<WordEntity> findNextPriorityForPractice(Pageable pageable);
+
+    long countByNextReviewAtLessThanEqual(Instant now);
+
+    long countByLastRating(ReviewRating rating);
+
+    long countByLastRatingIsNull();
+}
