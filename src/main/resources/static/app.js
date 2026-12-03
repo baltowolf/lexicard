@@ -60,6 +60,43 @@ function speakFallback(text) {
     }
 }
 
+const THEME_KEY = 'lexicard-theme';
+const THEME_COLORS = { dark: '#0d1320', light: '#f6f7f9' };
+
+function currentTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+
+function applyTheme(theme) {
+    const root = document.documentElement;
+    if (theme === 'light') {
+        root.setAttribute('data-theme', 'light');
+    } else {
+        root.removeAttribute('data-theme');
+    }
+
+    const nextLabel = theme === 'light' ? 'Включить тёмную тему' : 'Включить светлую тему';
+    const toggle = $('#theme-toggle');
+    if (toggle) {
+        toggle.setAttribute('aria-label', nextLabel);
+        toggle.setAttribute('title', nextLabel);
+    }
+
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', THEME_COLORS[theme]);
+}
+
+function initTheme() {
+    applyTheme(currentTheme());
+    $('#theme-toggle')?.addEventListener('click', () => {
+        const next = currentTheme() === 'light' ? 'dark' : 'light';
+        try {
+            localStorage.setItem(THEME_KEY, next);
+        } catch (e) { /* localStorage is unavailable */ }
+        applyTheme(next);
+    });
+}
+
 function ratingLabel(r) {
     if (r === 'GOOD') return 'Хорошо';
     if (r === 'SO_SO') return 'Так себе';
@@ -536,6 +573,8 @@ function switchTab(tab) {
 }
 
 async function init() {
+    initTheme();
+
     $$('.tab-btn').forEach((btn) => {
         btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });

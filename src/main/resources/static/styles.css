@@ -1,21 +1,77 @@
+/* Dark theme is the default */
 :root {
+    color-scheme: dark;
+
+    --bg: #0d1320;
+    --surface: #151d2b;
+    --surface-soft: #1d2736;
+    --surface-hover: #263244;
+    --border: #2a3648;
+    --text: #e6ecf5;
+    --text-soft: #c3cddb;
+    --muted: #93a1b5;
+    --primary: #7ba2ff;
+    --primary-hover: #a2bdff;
+    --primary-soft: #1c2b4a;
+    --on-primary: #0d1320;
+    --good: #4fd6b4;
+    --good-bg: #10312a;
+    --soso: #f0b24b;
+    --soso-bg: #3a2a0f;
+    --forgot: #ff7d96;
+    --forgot-bg: #3c1621;
+    --radius: 14px;
+    --shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
+    --topbar-bg: rgba(13, 19, 32, 0.9);
+    --overlay-bg: rgba(21, 29, 43, 0.96);
+    --overlay-shadow: 0 8px 26px rgba(0, 0, 0, 0.5);
+    --tab-active-bg: #263244;
+    --sense-bg: #111a27;
+    --sense-border: #243044;
+    --mark-bg: rgba(250, 204, 21, 0.28);
+    --mark-text: #ffe9a3;
+    --pill-active-bg: #e6ecf5;
+    --pill-active-text: #0d1320;
+    --cefr-bg: #263244;
+    --cefr-text: #e6ecf5;
+    --focus-bg: #1b2535;
+}
+
+[data-theme="light"] {
+    color-scheme: light;
+
     --bg: #f6f7f9;
     --surface: #ffffff;
     --surface-soft: #f1f4f8;
+    --surface-hover: #e6ebf2;
     --border: #dfe4ec;
     --text: #162032;
+    --text-soft: #334155;
     --muted: #5b677d;
     --primary: #1d4ed8;
     --primary-hover: #1e40af;
     --primary-soft: #e8efff;
+    --on-primary: #ffffff;
     --good: #0f766e;
     --good-bg: #e6f7f4;
     --soso: #b45309;
     --soso-bg: #fef3c7;
     --forgot: #be123c;
     --forgot-bg: #ffe4e8;
-    --radius: 14px;
     --shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+    --topbar-bg: rgba(255, 255, 255, 0.94);
+    --overlay-bg: rgba(255, 255, 255, 0.96);
+    --overlay-shadow: 0 8px 26px rgba(15, 23, 42, 0.12);
+    --tab-active-bg: #ffffff;
+    --sense-bg: #fafbfd;
+    --sense-border: #eaedf3;
+    --mark-bg: #fef08a;
+    --mark-text: inherit;
+    --pill-active-bg: #162032;
+    --pill-active-text: #ffffff;
+    --cefr-bg: #162032;
+    --cefr-text: #ffffff;
+    --focus-bg: #ffffff;
 }
 
 * { box-sizing: border-box; }
@@ -43,7 +99,7 @@ body {
     position: sticky;
     top: 0;
     z-index: 30;
-    background: rgba(255, 255, 255, 0.94);
+    background: var(--topbar-bg);
     backdrop-filter: blur(10px);
     border-bottom: 1px solid var(--border);
 }
@@ -103,10 +159,39 @@ body {
 }
 
 .tab-btn.active {
-    background: var(--surface);
+    background: var(--tab-active-bg);
     color: var(--text);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
 }
+
+.topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.theme-toggle {
+    width: 38px;
+    height: 38px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-soft);
+    color: var(--text);
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.theme-toggle:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+}
+
+.theme-toggle .theme-icon { display: none; }
+.theme-toggle .theme-icon-sun { display: block; }
+[data-theme="light"] .theme-toggle .theme-icon-sun { display: none; }
+[data-theme="light"] .theme-toggle .theme-icon-moon { display: block; }
 
 .badge {
     font-size: 12px;
@@ -159,7 +244,7 @@ body {
 
 .add-input-wrap input:focus {
     border-color: var(--primary);
-    background: #fff;
+    background: var(--focus-bg);
 }
 
 .btn {
@@ -179,7 +264,7 @@ body {
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: 0.6; cursor: wait; }
 
-.btn-primary { background: var(--primary); color: #fff; }
+.btn-primary { background: var(--primary); color: var(--on-primary); }
 .btn-primary:hover { background: var(--primary-hover); }
 
 .btn-ghost {
@@ -187,7 +272,7 @@ body {
     color: var(--text);
     border-color: var(--border);
 }
-.btn-ghost:hover { background: #e6ebf2; }
+.btn-ghost:hover { background: var(--surface-hover); }
 
 .btn-danger {
     background: var(--forgot-bg);
@@ -330,8 +415,8 @@ body {
     font-weight: 800;
     padding: 2px 7px;
     border-radius: 6px;
-    background: #162032;
-    color: #fff;
+    background: var(--cefr-bg);
+    color: var(--cefr-text);
 }
 .cefr-A1, .cefr-A2 { background: #0f766e; }
 .cefr-B1, .cefr-B2 { background: #1d4ed8; }
@@ -368,8 +453,8 @@ body {
 .sense-item {
     padding: 10px 12px;
     border-radius: 10px;
-    background: #fafbfd;
-    border: 1px solid #eaedf3;
+    background: var(--sense-bg);
+    border: 1px solid var(--sense-border);
 }
 
 .sense-top {
@@ -391,8 +476,8 @@ body {
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.3px;
-    color: #0f766e;
-    background: #e6f7f4;
+    color: var(--good);
+    background: var(--good-bg);
     padding: 1px 6px;
     border-radius: 5px;
 }
@@ -411,7 +496,7 @@ body {
 .examples-list {
     margin: 6px 0 0;
     padding-left: 16px;
-    color: #334155;
+    color: var(--text-soft);
     font-size: 13.8px;
 }
 
@@ -420,8 +505,8 @@ body {
 }
 
 .examples-list mark {
-    background: #fef08a;
-    color: inherit;
+    background: var(--mark-bg);
+    color: var(--mark-text);
     padding: 0 2px;
     border-radius: 3px;
     font-weight: 600;
@@ -493,7 +578,7 @@ body {
 
 .family-ex {
     font-size: 12px;
-    color: #475569;
+    color: var(--muted);
     font-style: italic;
     margin-top: 2px;
 }
@@ -510,6 +595,8 @@ body {
     border: 1px solid var(--border);
     border-radius: 8px;
     font-size: 13.5px;
+    background: var(--surface);
+    color: var(--text);
 }
 
 .card-footer {
@@ -542,6 +629,7 @@ body {
     border-radius: 10px;
     border: 1px solid var(--border);
     background: var(--surface);
+    color: var(--text);
     font-size: 14px;
 }
 
@@ -563,9 +651,9 @@ body {
 }
 
 .pill.active {
-    background: var(--text);
-    color: #fff;
-    border-color: var(--text);
+    background: var(--pill-active-bg);
+    color: var(--pill-active-text);
+    border-color: var(--pill-active-bg);
 }
 
 .word-grid {
@@ -660,12 +748,12 @@ body {
     bottom: 12px;
     z-index: 20;
     margin-top: 14px;
-    background: rgba(255, 255, 255, 0.96);
+    background: var(--overlay-bg);
     backdrop-filter: blur(8px);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 12px;
-    box-shadow: 0 8px 26px rgba(15, 23, 42, 0.12);
+    box-shadow: var(--overlay-shadow);
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 10px;
