@@ -3,6 +3,7 @@ package com.lexicard.dto;
 import com.lexicard.model.ReviewRating;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
 import java.util.List;
@@ -21,6 +22,21 @@ public final class LexicardDtos {
     ) {}
 
     public record UpdateNoteRequest(String note) {}
+
+    public record ImportItem(String text, String translation, String lang) {}
+
+    public record ImportWordsRequest(
+            @NotNull(message = "Список для импорта пуст")
+            @Size(max = 5000, message = "За один раз можно импортировать не более 5000 записей")
+            List<ImportItem> items
+    ) {}
+
+    public record ImportWordsResponse(
+            int total,
+            int imported,
+            int duplicates,
+            int skipped
+    ) {}
 
     public record SenseDto(
             Long id,

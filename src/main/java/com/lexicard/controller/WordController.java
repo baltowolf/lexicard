@@ -33,6 +33,11 @@ public class WordController {
         return wordService.addWord(request.query(), request.force());
     }
 
+    @PostMapping("/words/import")
+    public ImportWordsResponse importWords(@Valid @RequestBody ImportWordsRequest request) {
+        return wordService.importWords(request.items());
+    }
+
     @PatchMapping("/words/{id}/note")
     public WordDto updateNote(@PathVariable Long id, @RequestBody UpdateNoteRequest request) {
         return wordService.updateNote(id, request.note());

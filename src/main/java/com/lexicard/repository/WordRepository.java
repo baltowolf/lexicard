@@ -21,6 +21,10 @@ public interface WordRepository extends JpaRepository<WordEntity, Long> {
         SELECT w FROM WordEntity w
         WHERE LOWER(w.headword) LIKE LOWER(CONCAT('%', :q, '%'))
            OR LOWER(COALESCE(w.note, '')) LIKE LOWER(CONCAT('%', :q, '%'))
+           OR EXISTS (
+                SELECT 1 FROM WordSenseEntity s
+                WHERE s.word = w AND LOWER(s.definition) LIKE LOWER(CONCAT('%', :q, '%'))
+           )
         ORDER BY w.createdAt DESC
         """)
     List<WordEntity> search(@Param("q") String q);

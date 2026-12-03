@@ -24,9 +24,13 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.regex.Pattern;
 
 @Service
 public class WordService {
+
+    private static final int MAX_HEADWORD_LENGTH = 255;
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     private final WordRepository wordRepository;
     private final WordSenseRepository senseRepository;
@@ -128,6 +132,65 @@ public class WordService {
                 null,
                 suggestions
         );
+    }
+
+    @Transactional
+    public ImportWordsResponse importWords(List<ImportItem> items) {
+        int imported = 0;
+        int duplicates = 0;
+        int skipped = 0;
+        Set<String> seen = new HashSet<>();
+
+        for (ImportItem item : items) {
+            boolean reverse = item.lang() != null && item.lang().toLowerCase(Locale.ROOT).startsWith("ru-");
+            String english = collapseSpaces(reverse ? item.translation() : item.text());
+            String russian = collapseSpaces(reverse ? item.text() : item.translation());
+
+            if (english.isBlank() || english.length() > MAX_HEADWORD_LENGTH) {
+                skipped++;
+                continue;
+            }
+            if (!seen.add(english.toLowerCase(Locale.ROOT))) {
+                duplicates++;
+                continue;
+            }
+
+            boolean singleWord = !english.contains(" ");
+            String headword = singleWord ? normalizer.clean(english) : english;
+            if (headword.isBlank() || headword.length() > MAX_HEADWORD_LENGTH) {
+                skipped++;
+                continue;
+            }
+
+            if (wordRepository.findByHeadwordIgnoreCase(headword).isPresent()) {
+                duplicates++;
+                continue;
+            }
+
+            // The saved translation becomes the only sense. Single-word cards also keep it in the note,
+            // because "refresh" replaces senses with dictionary data and would otherwise lose it.
+            WordEntity entity = new WordEntity();
+            entity.setHeadword(headword);
+            entity.setPhrase(headword.contains(" "));
+            entity.setSourcesJson(writeJson(List.of("Yandex")));
+            if (!entity.isPhrase()) {
+                entity.setNote(russian.isBlank() ? null : russian);
+            }
+            WordEntity saved = wordRepository.save(entity);
+
+            WordSenseEntity sense = new WordSenseEntity();
+            sense.setWord(saved);
+            sense.setSortOrder(1);
+            sense.setPartOfSpeech(entity.isPhrase() ? "phrase" : "word");
+            sense.setDefinition(russian.isBlank() ? "Импортировано из Яндекс.Переводчика" : russian);
+            sense.setExamplesJson(writeJson(List.of()));
+            sense.setSource("Yandex");
+            sense.setImportanceScore(1);
+            senseRepository.save(sense);
+            imported++;
+        }
+
+        return new ImportWordsResponse(items.size(), imported, duplicates, skipped);
     }
 
     @Transactional(readOnly = true)
@@ -363,6 +426,13 @@ public class WordService {
                 senses,
                 relations
         );
+    }
+
+    private String collapseSpaces(String value) {
+        if (value == null) {
+            return "";
+        }
+        return WHITESPACE.matcher(value.replace('’', '\'').replace('‘', '\'')).replaceAll(" ").trim();
     }
 
     private String writeJson(Object value) {
