@@ -28,6 +28,9 @@ public class WordRelationEntity {
 
     private String example;
 
+    @Column(name = "example_translation")
+    private String exampleTranslation;
+
     @Column(nullable = false)
     private double frequency;
 
@@ -45,6 +48,8 @@ public class WordRelationEntity {
     public void setShortDefinition(String shortDefinition) { this.shortDefinition = shortDefinition; }
     public String getExample() { return example; }
     public void setExample(String example) { this.example = example; }
+    public String getExampleTranslation() { return exampleTranslation; }
+    public void setExampleTranslation(String exampleTranslation) { this.exampleTranslation = exampleTranslation; }
     public double getFrequency() { return frequency; }
     public void setFrequency(double frequency) { this.frequency = frequency; }
 }

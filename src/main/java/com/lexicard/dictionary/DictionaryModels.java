@@ -18,8 +18,22 @@ public final class DictionaryModels {
             String definition,
             List<String> examples,
             String source,
-            int positionInSource
-    ) {}
+            int positionInSource,
+            List<String> synonyms,
+            List<String> antonyms
+    ) {
+        public ParsedSense(
+                String partOfSpeech,
+                String cefrLevel,
+                String grammarInfo,
+                String definition,
+                List<String> examples,
+                String source,
+                int positionInSource
+        ) {
+            this(partOfSpeech, cefrLevel, grammarInfo, definition, examples, source, positionInSource, List.of(), List.of());
+        }
+    }
 
     public record ParsedRelated(
             String relatedWord,
@@ -40,6 +54,7 @@ public final class DictionaryModels {
         public List<ParsedSense> senses = new ArrayList<>();
         public Set<String> collocations = new LinkedHashSet<>();
         public Set<String> synonyms = new LinkedHashSet<>();
+        public Set<String> antonyms = new LinkedHashSet<>();
         public List<IdiomDto> idioms = new ArrayList<>();
         public List<String> extraExamples = new ArrayList<>();
     }
@@ -57,8 +72,28 @@ public final class DictionaryModels {
             List<String> synonyms,
             List<IdiomDto> idioms,
             List<RankedSense> senses,
-            List<ParsedRelated> relations
-    ) {}
+            List<ParsedRelated> relations,
+            List<String> antonyms
+    ) {
+        public AggregatedLookup(
+                String headword,
+                boolean phrase,
+                String ipaUk,
+                String ipaUs,
+                String audioUkUrl,
+                String audioUsUrl,
+                String cefrLevel,
+                List<String> sources,
+                List<String> collocations,
+                List<String> synonyms,
+                List<IdiomDto> idioms,
+                List<RankedSense> senses,
+                List<ParsedRelated> relations
+        ) {
+            this(headword, phrase, ipaUk, ipaUs, audioUkUrl, audioUsUrl, cefrLevel, sources,
+                    collocations, synonyms, idioms, senses, relations, List.of());
+        }
+    }
 
     public record RankedSense(
             String partOfSpeech,
@@ -67,6 +102,22 @@ public final class DictionaryModels {
             String definition,
             List<String> examples,
             String source,
-            int importanceScore
-    ) {}
+            int importanceScore,
+            List<String> synonyms,
+            List<String> antonyms
+    ) {
+        public RankedSense(
+                String partOfSpeech,
+                String cefrLevel,
+                String grammarInfo,
+                String definition,
+                List<String> examples,
+                String source,
+                int importanceScore
+        ) {
+            this(partOfSpeech, cefrLevel, grammarInfo, definition, examples, source, importanceScore, List.of(), List.of());
+        }
+    }
+
+    public record LexicalRelations(List<String> synonyms, List<String> antonyms) {}
 }

@@ -1,5 +1,6 @@
 package com.lexicard.dto;
 
+import com.lexicard.model.EnrichmentStatus;
 import com.lexicard.model.ReviewRating;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -23,6 +24,15 @@ public final class LexicardDtos {
 
     public record UpdateNoteRequest(String note) {}
 
+    public record TranslateExampleRequest(
+            Long senseId,
+            Long relationId,
+            Integer idiomIndex,
+            Integer exampleIndex
+    ) {}
+
+    public record ExampleDto(String text, String translation, String translationSource) {}
+
     public record ImportItem(String text, String translation, String lang) {}
 
     public record ImportWordsRequest(
@@ -45,9 +55,11 @@ public final class LexicardDtos {
             String cefrLevel,
             String grammarInfo,
             String definition,
-            List<String> examples,
+            List<ExampleDto> examples,
             String source,
-            int importanceScore
+            int importanceScore,
+            List<String> synonyms,
+            List<String> antonyms
     ) {}
 
     public record RelationDto(
@@ -57,14 +69,22 @@ public final class LexicardDtos {
             String relationType,
             String shortDefinition,
             String example,
+            String exampleTranslation,
             Long existingCardId
     ) {}
 
     public record IdiomDto(
             String phrase,
             String definition,
-            String example
-    ) {}
+            String example,
+            String exampleTranslation
+    ) {
+        public IdiomDto(String phrase, String definition, String example) {
+            this(phrase, definition, example, null);
+        }
+    }
+
+    public record SourceCardDto(Long id, String headword) {}
 
     public record WordDto(
             Long id,
@@ -79,6 +99,7 @@ public final class LexicardDtos {
             List<String> sources,
             List<String> collocations,
             List<String> synonyms,
+            List<String> antonyms,
             List<IdiomDto> idioms,
             String note,
             int masteryScore,
@@ -90,7 +111,10 @@ public final class LexicardDtos {
             Instant lastReviewedAt,
             Instant createdAt,
             List<SenseDto> senses,
-            List<RelationDto> relations
+            List<RelationDto> relations,
+            SourceCardDto extractedFrom,
+            EnrichmentStatus enrichmentStatus,
+            String enrichmentError
     ) {}
 
     public record AddWordResponse(

@@ -35,6 +35,8 @@ class CambridgeOxfordParserTest {
                         </div>
                         <div class="def-body">
                           <div class="examp"><span class="eg">The reason for the delay was fog.</span></div>
+                          <div class="daccord_b"><ul class="hul-u"><li class="t-i"><a>cause</a></li><li class="t-i"><a>motive</a></li></ul></div>
+                          <div class="antonyms"><ul><li class="t-i"><a>unreason</a></li></ul></div>
                         </div>
                       </div>
                     </div>
@@ -54,6 +56,8 @@ class CambridgeOxfordParserTest {
         assertThat(e.senses.get(0).cefrLevel()).isEqualTo("A2");
         assertThat(e.senses.get(0).definition()).isEqualTo("the cause of an event or situation");
         assertThat(e.senses.get(0).examples()).containsExactly("The reason for the delay was fog.");
+        assertThat(e.senses.get(0).synonyms()).containsExactly("cause", "motive");
+        assertThat(e.senses.get(0).antonyms()).containsExactly("unreason");
     }
 
     @Test
@@ -71,6 +75,8 @@ class CambridgeOxfordParserTest {
                       <span class="grammar">[countable]</span>
                       <span class="def">a cause or an explanation for something</span>
                       <ul class="examples"><li><span class="x">He did not give a reason.</span></li></ul>
+                      <span unbox="synonyms"><span class="body"><span class="unbox">explanation ▪ grounds ▪ motive</span></span></span>
+                      <span unbox="opposites"><span class="body"><span class="unbox">unreason</span></span></span>
                       <div class="collapse"><span class="unbox" unbox="snippet"><ul class="collocs_list"><li>good reason</li></ul></span></div>
                     </li>
                   </ol>
@@ -92,6 +98,8 @@ class CambridgeOxfordParserTest {
         assertThat(e.senses.get(0).cefrLevel()).isEqualTo("A1");
         assertThat(e.senses.get(0).examples()).containsExactly("He did not give a reason.");
         assertThat(e.collocations).contains("good reason");
+        assertThat(e.senses.get(0).synonyms()).containsExactly("explanation", "grounds", "motive");
+        assertThat(e.senses.get(0).antonyms()).containsExactly("unreason");
         assertThat(e.idioms).hasSize(1);
         assertThat(e.idioms.get(0).phrase()).isEqualTo("it stands to reason");
     }

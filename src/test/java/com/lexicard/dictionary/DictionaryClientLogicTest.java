@@ -33,7 +33,9 @@ class DictionaryClientLogicTest {
     void ranksImportantSensesFirstAndDropsEmptyExampleSensesWhenExamplesExist() {
         SourceEntry oxford = new SourceEntry();
         oxford.sourceName = "Oxford";
-        oxford.senses.add(new ParsedSense("noun", "A1", "[C]", "primary cause", List.of("The main reason is cost."), "Oxford", 0));
+        oxford.senses.add(new ParsedSense(
+                "noun", "A1", "[C]", "primary cause", List.of("The main reason is cost."),
+                "Oxford", 0, List.of("cause", "motive"), List.of("effect")));
 
         SourceEntry wiktionary = new SourceEntry();
         wiktionary.sourceName = "Wiktionary";
@@ -44,5 +46,7 @@ class DictionaryClientLogicTest {
         assertThat(ranked).hasSize(1);
         assertThat(ranked.get(0).definition()).isEqualTo("primary cause");
         assertThat(ranked.get(0).examples()).containsExactly("The main reason is cost.");
+        assertThat(ranked.get(0).synonyms()).containsExactly("cause", "motive");
+        assertThat(ranked.get(0).antonyms()).containsExactly("effect");
     }
 }

@@ -17,6 +17,18 @@ public interface WordRepository extends JpaRepository<WordEntity, Long> {
 
     List<WordEntity> findAllByOrderByCreatedAtDesc();
 
+    @Query("SELECT w.headword FROM WordEntity w")
+    List<String> findAllHeadwords();
+
+    @Query("""
+        SELECT w.id FROM WordEntity w
+        WHERE w.enrichmentStatus <> com.lexicard.model.EnrichmentStatus.DONE
+          AND w.nextEnrichmentAt <= :now
+          AND w.enrichmentAttempts < 8
+        ORDER BY w.nextEnrichmentAt ASC, w.id ASC
+        """)
+    List<Long> findIdsForEnrichment(@Param("now") Instant now, Pageable pageable);
+
     @Query("""
         SELECT w FROM WordEntity w
         WHERE LOWER(w.headword) LIKE LOWER(CONCAT('%', :q, '%'))

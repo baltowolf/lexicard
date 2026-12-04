@@ -44,6 +44,9 @@ public class WordEntity {
     @Column(name = "synonyms_json", nullable = false)
     private String synonymsJson = "[]";
 
+    @Column(name = "antonyms_json", nullable = false)
+    private String antonymsJson = "[]";
+
     @Column(name = "idioms_json", nullable = false)
     private String idiomsJson = "[]";
 
@@ -74,6 +77,28 @@ public class WordEntity {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
+    @Column(name = "yandex_import", nullable = false)
+    private boolean yandexImport;
+
+    @Column(name = "extracted_from_id")
+    private Long extractedFromId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "enrichment_status", nullable = false)
+    private EnrichmentStatus enrichmentStatus = EnrichmentStatus.PENDING;
+
+    @Column(name = "enrichment_attempts", nullable = false)
+    private int enrichmentAttempts;
+
+    @Column(name = "enrichment_error")
+    private String enrichmentError;
+
+    @Column(name = "dictionary_enriched_at")
+    private Instant dictionaryEnrichedAt;
+
+    @Column(name = "next_enrichment_at", nullable = false)
+    private Instant nextEnrichmentAt = Instant.now();
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public String getHeadword() { return headword; }
@@ -98,6 +123,8 @@ public class WordEntity {
     public void setCollocationsJson(String collocationsJson) { this.collocationsJson = collocationsJson; }
     public String getSynonymsJson() { return synonymsJson; }
     public void setSynonymsJson(String synonymsJson) { this.synonymsJson = synonymsJson; }
+    public String getAntonymsJson() { return antonymsJson; }
+    public void setAntonymsJson(String antonymsJson) { this.antonymsJson = antonymsJson; }
     public String getIdiomsJson() { return idiomsJson; }
     public void setIdiomsJson(String idiomsJson) { this.idiomsJson = idiomsJson; }
     public String getNote() { return note; }
@@ -118,4 +145,18 @@ public class WordEntity {
     public void setLastReviewedAt(Instant lastReviewedAt) { this.lastReviewedAt = lastReviewedAt; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
+    public boolean isYandexImport() { return yandexImport; }
+    public void setYandexImport(boolean yandexImport) { this.yandexImport = yandexImport; }
+    public Long getExtractedFromId() { return extractedFromId; }
+    public void setExtractedFromId(Long extractedFromId) { this.extractedFromId = extractedFromId; }
+    public EnrichmentStatus getEnrichmentStatus() { return enrichmentStatus; }
+    public void setEnrichmentStatus(EnrichmentStatus enrichmentStatus) { this.enrichmentStatus = enrichmentStatus; }
+    public int getEnrichmentAttempts() { return enrichmentAttempts; }
+    public void setEnrichmentAttempts(int enrichmentAttempts) { this.enrichmentAttempts = enrichmentAttempts; }
+    public String getEnrichmentError() { return enrichmentError; }
+    public void setEnrichmentError(String enrichmentError) { this.enrichmentError = enrichmentError; }
+    public Instant getDictionaryEnrichedAt() { return dictionaryEnrichedAt; }
+    public void setDictionaryEnrichedAt(Instant dictionaryEnrichedAt) { this.dictionaryEnrichedAt = dictionaryEnrichedAt; }
+    public Instant getNextEnrichmentAt() { return nextEnrichmentAt; }
+    public void setNextEnrichmentAt(Instant nextEnrichmentAt) { this.nextEnrichmentAt = nextEnrichmentAt; }
 }

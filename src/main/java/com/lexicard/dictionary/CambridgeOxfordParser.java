@@ -74,6 +74,13 @@ public class CambridgeOxfordParser {
                     }
                 }
 
+                LinkedHashSet<String> senseSynonyms = lexicalItems(defBlock,
+                        ".daccord_b ul.hul-u li.t-i > a, .synonyms .t-i > a");
+                LinkedHashSet<String> senseAntonyms = lexicalItems(defBlock,
+                        ".antonyms .t-i > a, .opposites .t-i > a, [data-tab='antonyms'] .t-i > a");
+                entry.synonyms.addAll(senseSynonyms);
+                entry.antonyms.addAll(senseAntonyms);
+
                 entry.senses.add(new ParsedSense(
                         pos,
                         cefr,
@@ -81,7 +88,9 @@ public class CambridgeOxfordParser {
                         def,
                         List.copyOf(examples),
                         "Cambridge",
-                        posIdx++
+                        posIdx++,
+                        senseSynonyms.stream().limit(8).toList(),
+                        senseAntonyms.stream().limit(8).toList()
                 ));
             }
 
@@ -98,6 +107,14 @@ public class CambridgeOxfordParser {
                 String s = syn.text().trim().toLowerCase(Locale.ROOT);
                 if (!s.isEmpty() && !s.equalsIgnoreCase(expectedQuery) && entry.synonyms.size() < 10) {
                     entry.synonyms.add(s);
+                }
+            }
+
+            // Antonyms are kept separate from the broader synonym/thesaurus list.
+            for (Element ant : block.select(".antonyms .t-i > a, .opposites .t-i > a, [data-tab='antonyms'] .t-i > a")) {
+                String s = ant.text().trim().toLowerCase(Locale.ROOT);
+                if (!s.isEmpty() && !s.equalsIgnoreCase(expectedQuery) && entry.antonyms.size() < 10) {
+                    entry.antonyms.add(s);
                 }
             }
 
@@ -159,6 +176,15 @@ public class CambridgeOxfordParser {
                 }
             }
 
+            LinkedHashSet<String> senseSynonyms = lexicalItems(sense,
+                    "[unbox=synonyms] .body > .unbox, .synonyms .body > .unbox");
+            LinkedHashSet<String> senseAntonyms = lexicalItems(sense,
+                    "[unbox=opposites] .body > .unbox, [unbox=antonyms] .body > .unbox, .opposites .body > .unbox, .antonyms .body > .unbox");
+            senseSynonyms.removeIf(s -> s.equalsIgnoreCase(expectedQuery));
+            senseAntonyms.removeIf(s -> s.equalsIgnoreCase(expectedQuery));
+            entry.synonyms.addAll(senseSynonyms);
+            entry.antonyms.addAll(senseAntonyms);
+
             entry.senses.add(new ParsedSense(
                     pos,
                     cefr,
@@ -166,7 +192,9 @@ public class CambridgeOxfordParser {
                     def,
                     List.copyOf(examples),
                     "Oxford",
-                    posIdx++
+                    posIdx++,
+                    senseSynonyms.stream().limit(8).toList(),
+                    senseAntonyms.stream().limit(8).toList()
             ));
         }
 
@@ -191,6 +219,11 @@ public class CambridgeOxfordParser {
             }
         }
 
+        // Opposites / antonyms (Oxford places these next to the relevant sense).
+        entry.antonyms.addAll(lexicalItems(entryEl,
+                "[unbox=opposites] .body > .unbox, [unbox=antonyms] .body > .unbox, .opposites .body > .unbox, .antonyms .body > .unbox"));
+        entry.antonyms.removeIf(s -> s.equalsIgnoreCase(expectedQuery));
+
         // Idioms
         for (Element idm : entryEl.select(".idioms .idm-g")) {
             String phrase = textOrNull(idm.selectFirst(".idm"));
@@ -213,6 +246,25 @@ public class CambridgeOxfordParser {
             String t = a.text().trim();
             if (!t.isEmpty()) {
                 out.add(t);
+            }
+        }
+        return out;
+    }
+
+    private static LinkedHashSet<String> lexicalItems(Element root, String selector) {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        for (Element element : root.select(selector)) {
+            String text = element.text().trim();
+            String[] parts = text.contains("▪") ? text.split("▪") : new String[]{text};
+            for (String part : parts) {
+                String clean = part
+                        .replaceAll("(?i)^(synonyms?|antonyms?|opposites?)\\s*:?\\s*", "")
+                        .replaceAll("\\s+", " ")
+                        .trim()
+                        .toLowerCase(Locale.ROOT);
+                if (!clean.isBlank() && clean.length() <= 100 && out.size() < 12) {
+                    out.add(clean);
+                }
             }
         }
         return out;

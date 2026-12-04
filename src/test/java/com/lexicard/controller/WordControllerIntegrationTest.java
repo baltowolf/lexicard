@@ -2,6 +2,8 @@ package com.lexicard.controller;
 
 import com.lexicard.dictionary.DictionaryClient;
 import com.lexicard.dictionary.DictionaryModels.*;
+import com.lexicard.dictionary.TranslationClient;
+import com.lexicard.dto.LexicardDtos.IdiomDto;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -31,6 +33,9 @@ class WordControllerIntegrationTest {
     @MockitoBean
     private DictionaryClient dictionaryClient;
 
+    @MockitoBean
+    private TranslationClient translationClient;
+
     @Test
     void addsWordWithWordFamilyAndPrioritizesForgottenWordsInReview() throws Exception {
         AggregatedLookup reasonLookup = new AggregatedLookup(
@@ -44,11 +49,13 @@ class WordControllerIntegrationTest {
                 List.of("Oxford", "Cambridge"),
                 List.of("good reason"),
                 List.of("cause", "motive"),
-                List.of(),
+                List.of(new IdiomDto("by reason of", "because of", "He was excused by reason of his age.")),
                 List.of(new RankedSense("noun", "A1", "[C]", "a cause or explanation",
-                        List.of("She gave no reason."), "Oxford", 80)),
+                        List.of("She gave no reason."), "Oxford", 80,
+                        List.of("cause", "motive"), List.of("effect"))),
                 List.of(new ParsedRelated("reasonable", "adjective", "DERIVATION",
-                        "fair and sensible", "a reasonable price", 30.1))
+                        "fair and sensible", "a reasonable price", 30.1)),
+                List.of("effect")
         );
 
         AggregatedLookup giveUpLookup = new AggregatedLookup(
@@ -80,11 +87,48 @@ class WordControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.created").value(true))
                 .andExpect(jsonPath("$.card.headword").value("reason"))
+                .andExpect(jsonPath("$.card.antonyms[0]").value("effect"))
+                .andExpect(jsonPath("$.card.senses[0].synonyms[0]").value("cause"))
+                .andExpect(jsonPath("$.card.senses[0].antonyms[0]").value("effect"))
                 .andExpect(jsonPath("$.card.relations[0].relatedWord").value("reasonable"))
                 .andReturn().getResponse().getContentAsString();
 
-        long reasonId = new com.fasterxml.jackson.databind.ObjectMapper()
-                .readTree(reasonRes).path("card").path("id").asLong();
+        var reasonJson = new com.fasterxml.jackson.databind.ObjectMapper().readTree(reasonRes).path("card");
+        long reasonId = reasonJson.path("id").asLong();
+        long reasonSenseId = reasonJson.path("senses").get(0).path("id").asLong();
+
+        when(translationClient.translateToRussian("She gave no reason."))
+                .thenReturn(Optional.of("Она не объяснила причины."));
+        mockMvc.perform(post("/api/words/" + reasonId + "/example-translation")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"senseId\":" + reasonSenseId + ",\"exampleIndex\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.text").value("She gave no reason."))
+                .andExpect(jsonPath("$.translation").value("Она не объяснила причины."));
+        mockMvc.perform(get("/api/words/" + reasonId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.senses[0].examples[0].translation").value("Она не объяснила причины."));
+
+        long relationId = reasonJson.path("relations").get(0).path("id").asLong();
+        when(translationClient.translateToRussian("a reasonable price"))
+                .thenReturn(Optional.of("разумная цена"));
+        mockMvc.perform(post("/api/words/" + reasonId + "/example-translation")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"relationId\":" + relationId + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.translation").value("разумная цена"));
+
+        when(translationClient.translateToRussian("He was excused by reason of his age."))
+                .thenReturn(Optional.of("Его освободили по возрасту."));
+        mockMvc.perform(post("/api/words/" + reasonId + "/example-translation")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idiomIndex\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.translation").value("Его освободили по возрасту."));
+        mockMvc.perform(get("/api/words/" + reasonId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.relations[0].exampleTranslation").value("разумная цена"))
+                .andExpect(jsonPath("$.idioms[0].exampleTranslation").value("Его освободили по возрасту."));
 
         // 2. Add phrasal verb
         String giveUpRes = mockMvc.perform(post("/api/words")

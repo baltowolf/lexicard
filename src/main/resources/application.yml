@@ -23,3 +23,12 @@ spring:
 dictionary:
   timeout-ms: 6500
   user-agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+translation:
+  timeout-ms: 6500
+
+enrichment:
+  enabled: ${ENRICHMENT_ENABLED:true}
+  concurrent-cards: ${ENRICHMENT_CONCURRENT_CARDS:3}
+  poll-ms: 2000
+  initial-delay-ms: 3000

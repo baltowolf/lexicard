@@ -114,6 +114,45 @@ function formatNextReview(iso) {
     return `Через ${Math.round(hours / 24)} дн`;
 }
 
+function renderContextExample(example, {
+    cardId,
+    kind,
+    referenceId,
+    exampleIndex = 0,
+    headword = null,
+    translation = null,
+    translationSource = null
+}) {
+    const text = typeof example === 'string' ? example : example?.text;
+    if (!text) return '';
+    const russian = typeof example === 'object' ? example.translation : translation;
+    const source = typeof example === 'object' ? example.translationSource : translationSource;
+    return `
+        <div class="example-wrap">
+            <div class="example-line">
+                <span class="example-text">${headword ? highlightWord(text, headword) : escapeHtml(text)}</span>
+                <button type="button" class="example-translate-btn"
+                        data-example-kind="${kind}" data-example-ref="${referenceId}"
+                        data-example-index="${exampleIndex}" data-word-id="${cardId}"
+                        aria-expanded="false" aria-label="Показать русский перевод" title="Показать русский перевод">RU</button>
+            </div>
+            <div class="example-translation hidden" ${source ? `data-translation-source="${escapeHtml(source)}"` : ''}>${escapeHtml(russian || '')}</div>
+        </div>
+    `;
+}
+
+function renderSenseLexicalChips(title, items, className) {
+    if (!items?.length) return '';
+    return `
+        <div class="sense-lexical-row ${className}">
+            <span class="sense-lexical-title">${title}</span>
+            <span class="chip-row">
+                ${items.map((item) => `<button type="button" class="chip chip-xs" data-quick-add="${escapeHtml(item)}">${escapeHtml(item)}</button>`).join('')}
+            </span>
+        </div>
+    `;
+}
+
 function renderFullCard(card, { mode = 'library' } = {}) {
     const senses = card.senses || [];
     const initialCount = 4;
@@ -129,19 +168,25 @@ function renderFullCard(card, { mode = 'library' } = {}) {
                 <span class="src-tag">${escapeHtml(s.source)}</span>
             </div>
             <div class="sense-def">${escapeHtml(s.definition)}</div>
+            ${renderSenseLexicalChips('Синонимы значения', s.synonyms, 'sense-synonyms')}
+            ${renderSenseLexicalChips('Антонимы значения', s.antonyms, 'sense-antonyms')}
             ${(s.examples && s.examples.length) ? `
                 <ul class="examples-list">
-                    ${s.examples.map((ex) => `<li>${highlightWord(ex, card.headword)}</li>`).join('')}
+                    ${s.examples.map((ex, exIdx) => `<li>${renderContextExample(ex, {
+                        cardId: card.id, kind: 'sense', referenceId: s.id, exampleIndex: exIdx, headword: card.headword
+                    })}</li>`).join('')}
                 </ul>
             ` : ''}
         </div>
     `).join('');
 
-    const familyHtml = (card.relations && card.relations.length) ? `
+    const familyRelations = (card.relations || []).filter((r) => r.relationType !== 'EXTRACTED');
+    const extractedRelations = (card.relations || []).filter((r) => r.relationType === 'EXTRACTED');
+    const familyHtml = familyRelations.length ? `
         <div class="ctx-block">
             <div class="ctx-title">Связанные слова (Word Family)</div>
             <div class="family-list">
-                ${card.relations.map((r) => `
+                ${familyRelations.map((r) => `
                     <div class="family-item">
                         <div class="family-head">
                             <button type="button" class="family-word-btn" data-open-word="${escapeHtml(r.relatedWord)}" data-card-id="${r.existingCardId || ''}">
@@ -150,14 +195,32 @@ function renderFullCard(card, { mode = 'library' } = {}) {
                             ${r.partOfSpeech ? `<span class="pos-tag">${escapeHtml(r.partOfSpeech)}</span>` : ''}
                         </div>
                         ${r.shortDefinition ? `<div class="family-def">${escapeHtml(r.shortDefinition)}</div>` : ''}
-                        ${r.example ? `<div class="family-ex">«${escapeHtml(r.example)}»</div>` : ''}
+                        ${r.example ? `<div class="family-ex">${renderContextExample(r.example, {
+                            cardId: card.id, kind: 'relation', referenceId: r.id, translation: r.exampleTranslation
+                        })}</div>` : ''}
                     </div>
                 `).join('')}
             </div>
         </div>
     ` : '';
 
-    const collocsAndSyns = (card.collocations?.length || card.synonyms?.length) ? `
+    const extractedHtml = extractedRelations.length ? `
+        <div class="ctx-block extracted-block">
+            <div class="ctx-title">Сложное слово / выражение из контекста</div>
+            <div class="family-list">
+                ${extractedRelations.map((r) => `
+                    <div class="family-item">
+                        <button type="button" class="family-word-btn" data-open-word="${escapeHtml(r.relatedWord)}" data-card-id="${r.existingCardId || ''}">
+                            ${escapeHtml(r.relatedWord)} ${r.existingCardId ? '✓' : '+'}
+                        </button>
+                        ${r.shortDefinition ? `<div class="family-def">${escapeHtml(r.shortDefinition)}</div>` : ''}
+                    </div>
+                `).join('')}
+            </div>
+        </div>
+    ` : '';
+
+    const collocsAndSyns = (card.collocations?.length || card.synonyms?.length || card.antonyms?.length) ? `
         <div class="ctx-block">
             ${card.collocations?.length ? `
                 <div class="ctx-title">Частые сочетания</div>
@@ -167,8 +230,14 @@ function renderFullCard(card, { mode = 'library' } = {}) {
             ` : ''}
             ${card.synonyms?.length ? `
                 <div class="ctx-title">Синонимы и близкие</div>
-                <div class="chip-row">
+                <div class="chip-row lexical-chip-row">
                     ${card.synonyms.map((s) => `<button type="button" class="chip" data-quick-add="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}
+                </div>
+            ` : ''}
+            ${card.antonyms?.length ? `
+                <div class="ctx-title antonym-title">Антонимы и противоположные</div>
+                <div class="chip-row">
+                    ${card.antonyms.map((s) => `<button type="button" class="chip antonym-chip" data-quick-add="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}
                 </div>
             ` : ''}
         </div>
@@ -178,11 +247,13 @@ function renderFullCard(card, { mode = 'library' } = {}) {
         <div class="ctx-block">
             <div class="ctx-title">Устойчивые выражения</div>
             <div class="family-list">
-                ${card.idioms.map((i) => `
+                ${card.idioms.map((i, idiomIdx) => `
                     <div class="family-item">
                         <button type="button" class="family-word-btn" data-quick-add="${escapeHtml(i.phrase)}">${escapeHtml(i.phrase)}</button>
                         <div class="family-def">${escapeHtml(i.definition)}</div>
-                        ${i.example ? `<div class="family-ex">«${escapeHtml(i.example)}»</div>` : ''}
+                        ${i.example ? `<div class="family-ex">${renderContextExample(i.example, {
+                            cardId: card.id, kind: 'idiom', referenceId: idiomIdx, translation: i.exampleTranslation
+                        })}</div>` : ''}
                     </div>
                 `).join('')}
             </div>
@@ -212,17 +283,31 @@ function renderFullCard(card, { mode = 'library' } = {}) {
                 </div>
                 <div class="meta-badges">
                     <span class="status-pill status-${card.lastRating || 'NEW'}">${ratingLabel(card.lastRating)}</span>
+                    ${card.enrichmentStatus && card.enrichmentStatus !== 'DONE' ? `
+                        <span class="src-tag enrichment-badge enrichment-${escapeHtml(card.enrichmentStatus)}"
+                              title="${escapeHtml(card.enrichmentError || 'Переводы и словарные связи дополняются в фоне')}">
+                            ${card.enrichmentStatus === 'FAILED' ? 'Обогащение не завершено' : 'Обогащается…'}
+                        </span>
+                    ` : ''}
                     ${(card.sources || []).map((s) => `<span class="src-tag">${escapeHtml(s)}</span>`).join('')}
                 </div>
             </div>
+
+            ${card.extractedFrom ? `
+                <div class="source-context">
+                    Выделено из карточки
+                    <button type="button" data-open-source-card="${card.extractedFrom.id}">«${escapeHtml(card.extractedFrom.headword)}»</button>
+                </div>
+            ` : ''}
 
             <div class="senses-list">
                 ${sensesHtml}
             </div>
             ${hasMore ? `<button type="button" class="btn btn-ghost btn-sm toggle-senses" style="margin-top:8px">Показать ещё ${senses.length - initialCount} знач.</button>` : ''}
 
-            ${(familyHtml || collocsAndSyns || idiomsHtml) ? `
+            ${(familyHtml || extractedHtml || collocsAndSyns || idiomsHtml) ? `
                 <div class="context-grid">
+                    ${extractedHtml}
                     ${familyHtml}
                     ${collocsAndSyns}
                     ${idiomsHtml}
@@ -237,6 +322,7 @@ function renderFullCard(card, { mode = 'library' } = {}) {
                 <div class="card-footer">
                     <span>Повторений: ${card.reviewCount} · Ошибок: ${card.forgotCount} · ${formatNextReview(card.nextReviewAt)}</span>
                     <div style="display:flex; gap:8px;">
+                        ${card.enrichmentStatus === 'FAILED' ? `<button type="button" class="btn btn-ghost btn-sm" data-enrich-id="${card.id}">Повторить обогащение</button>` : ''}
                         <button type="button" class="btn btn-ghost btn-sm" data-refresh-id="${card.id}">Обновить</button>
                         <button type="button" class="btn btn-danger btn-sm" data-delete-id="${card.id}">Удалить</button>
                     </div>
@@ -248,9 +334,65 @@ function renderFullCard(card, { mode = 'library' } = {}) {
     `;
 }
 
+async function toggleExampleTranslation(btn) {
+    const wrap = btn.closest('.example-wrap');
+    const translationEl = wrap?.querySelector('.example-translation');
+    if (!translationEl) return;
+
+    if (!translationEl.textContent.trim()) {
+        const payload = { exampleIndex: Number(btn.dataset.exampleIndex || 0) };
+        if (btn.dataset.exampleKind === 'sense') payload.senseId = Number(btn.dataset.exampleRef);
+        if (btn.dataset.exampleKind === 'relation') {
+            payload.relationId = Number(btn.dataset.exampleRef);
+            delete payload.exampleIndex;
+        }
+        if (btn.dataset.exampleKind === 'idiom') {
+            payload.idiomIndex = Number(btn.dataset.exampleRef);
+            delete payload.exampleIndex;
+        }
+
+        btn.disabled = true;
+        btn.textContent = '…';
+        try {
+            const translated = await api(`/api/words/${btn.dataset.wordId}/example-translation`, {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
+            translationEl.textContent = translated.translation;
+            translationEl.dataset.translationSource = translated.translationSource || '';
+        } catch (err) {
+            showFeedback(err.message, 'err');
+            btn.disabled = false;
+            btn.textContent = 'RU';
+            return;
+        }
+        btn.disabled = false;
+        btn.textContent = 'RU';
+    }
+
+    const willShow = translationEl.classList.contains('hidden');
+    translationEl.classList.toggle('hidden', !willShow);
+    btn.setAttribute('aria-expanded', String(willShow));
+    const label = willShow ? 'Скрыть русский перевод' : 'Показать русский перевод';
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
+}
+
 function bindCardEvents(container) {
     container.querySelectorAll('.audio-btn').forEach((btn) => {
         btn.addEventListener('click', () => playAudio(btn.dataset.audio, btn.dataset.speak));
+    });
+
+    container.querySelectorAll('.example-translate-btn').forEach((btn) => {
+        btn.addEventListener('click', () => toggleExampleTranslation(btn));
+    });
+
+    container.querySelectorAll('[data-open-source-card]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            switchTab('library');
+            state.activeCardId = Number(btn.dataset.openSourceCard);
+            renderLibrary();
+        });
     });
 
     container.querySelectorAll('.toggle-senses').forEach((btn) => {
@@ -294,6 +436,21 @@ function bindCardEvents(container) {
             });
             replaceWordInState(updated);
             showFeedback('Заметка сохранена', 'ok');
+        });
+    });
+
+    container.querySelectorAll('[data-enrich-id]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            try {
+                const updated = await api(`/api/words/${btn.dataset.enrichId}/enrich`, { method: 'POST' });
+                replaceWordInState(updated);
+                renderLibrary();
+                showFeedback('Обогащение поставлено в очередь', 'ok');
+            } catch (err) {
+                showFeedback(err.message, 'err');
+                btn.disabled = false;
+            }
         });
     });
 
@@ -377,7 +534,7 @@ function renderLibrary() {
 
     grid.innerHTML = list.map((w) => {
         const top = w.senses?.[0];
-        const ex = top?.examples?.[0] || '';
+        const ex = top?.examples?.[0]?.text || '';
         return `
             <div class="mini-card ${w.id === state.activeCardId ? 'selected' : ''}" data-select-id="${w.id}">
                 <div class="mini-top">
@@ -572,6 +729,22 @@ function switchTab(tab) {
     }
 }
 
+async function reloadBackgroundEnrichment() {
+    const active = state.words.find((w) => w.id === state.activeCardId);
+    if (!active || active.enrichmentStatus === 'DONE') return;
+    try {
+        const updated = await api(`/api/words/${active.id}`);
+        replaceWordInState(updated);
+        if (updated.enrichmentStatus === 'DONE'
+                && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+            renderLibrary();
+            await refreshStats();
+        }
+    } catch (e) {
+        // Background refresh must never interrupt reading or review.
+    }
+}
+
 async function init() {
     initTheme();
 
@@ -611,6 +784,7 @@ async function init() {
     state.words = words;
     state.activeCardId = words[0]?.id || null;
     renderLibrary();
+    window.setInterval(reloadBackgroundEnrichment, 5000);
 }
 
 init().catch((err) => showFeedback(err.message, 'err'));

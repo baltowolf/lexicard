@@ -32,6 +32,12 @@ public class WordSenseEntity {
     @Column(name = "examples_json", nullable = false)
     private String examplesJson = "[]";
 
+    @Column(name = "synonyms_json", nullable = false)
+    private String synonymsJson = "[]";
+
+    @Column(name = "antonyms_json", nullable = false)
+    private String antonymsJson = "[]";
+
     @Column(nullable = false)
     private String source;
 
@@ -54,6 +60,10 @@ public class WordSenseEntity {
     public void setDefinition(String definition) { this.definition = definition; }
     public String getExamplesJson() { return examplesJson; }
     public void setExamplesJson(String examplesJson) { this.examplesJson = examplesJson; }
+    public String getSynonymsJson() { return synonymsJson; }
+    public void setSynonymsJson(String synonymsJson) { this.synonymsJson = synonymsJson; }
+    public String getAntonymsJson() { return antonymsJson; }
+    public void setAntonymsJson(String antonymsJson) { this.antonymsJson = antonymsJson; }
     public String getSource() { return source; }
     public void setSource(String source) { this.source = source; }
     public int getImportanceScore() { return importanceScore; }

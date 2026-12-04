@@ -48,6 +48,16 @@ public class WordController {
         return wordService.refreshWord(id);
     }
 
+    @PostMapping("/words/{id}/enrich")
+    public WordDto retryEnrichment(@PathVariable Long id) {
+        return wordService.retryEnrichment(id);
+    }
+
+    @PostMapping("/words/{id}/example-translation")
+    public ExampleDto translateExample(@PathVariable Long id, @RequestBody TranslateExampleRequest request) {
+        return wordService.translateExample(id, request);
+    }
+
     @DeleteMapping("/words/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long id) {

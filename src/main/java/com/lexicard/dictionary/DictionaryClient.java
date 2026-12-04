@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -39,6 +40,7 @@ public class DictionaryClient {
     private final int timeoutMs;
     private final String userAgent;
     private final ExecutorService executor = Executors.newFixedThreadPool(8);
+    private final Map<String, Optional<Double>> frequencyCache = new ConcurrentHashMap<>();
 
     public DictionaryClient(
             CambridgeOxfordParser htmlParser,
@@ -82,8 +84,10 @@ public class DictionaryClient {
                 CompletableFuture.supplyAsync(() -> fetchFreeDictionary(query), executor);
         CompletableFuture<Optional<SourceEntry>> wiktionaryFuture =
                 CompletableFuture.supplyAsync(() -> fetchWiktionary(query), executor);
+        CompletableFuture<LexicalRelations> lexicalRelationsFuture =
+                CompletableFuture.supplyAsync(() -> fetchDatamuseLexicalRelations(query), executor);
 
-        CompletableFuture.allOf(cambridgeFuture, oxfordFuture, freeDictFuture, wiktionaryFuture).join();
+        CompletableFuture.allOf(cambridgeFuture, oxfordFuture, freeDictFuture, wiktionaryFuture, lexicalRelationsFuture).join();
 
         List<SourceEntry> entries = new ArrayList<>();
         cambridgeFuture.join().ifPresent(entries::add);
@@ -107,6 +111,7 @@ public class DictionaryClient {
 
         LinkedHashSet<String> collocations = new LinkedHashSet<>();
         LinkedHashSet<String> synonyms = new LinkedHashSet<>();
+        LinkedHashSet<String> antonyms = new LinkedHashSet<>();
         List<IdiomDto> idioms = new ArrayList<>();
         Set<String> seenIdioms = new HashSet<>();
         List<String> poolExamples = new ArrayList<>();
@@ -114,6 +119,7 @@ public class DictionaryClient {
         for (SourceEntry e : entries) {
             collocations.addAll(e.collocations);
             synonyms.addAll(e.synonyms);
+            antonyms.addAll(e.antonyms);
             poolExamples.addAll(e.extraExamples);
             for (IdiomDto idm : e.idioms) {
                 String k = idm.phrase().toLowerCase(Locale.ROOT);
@@ -127,6 +133,22 @@ public class DictionaryClient {
         if (ranked.isEmpty()) {
             return Optional.empty();
         }
+
+        ranked.forEach(s -> {
+            synonyms.addAll(s.synonyms());
+            antonyms.addAll(s.antonyms());
+        });
+        LexicalRelations lexicalRelations = lexicalRelationsFuture.join();
+        // Datamuse/WordNet relations are word-level. Use them only as a fallback,
+        // never as synonyms of every individual sense.
+        if (synonyms.isEmpty()) {
+            synonyms.addAll(lexicalRelations.synonyms());
+        }
+        if (antonyms.isEmpty()) {
+            antonyms.addAll(lexicalRelations.antonyms());
+        }
+        synonyms.remove(headword.toLowerCase(Locale.ROOT));
+        antonyms.remove(headword.toLowerCase(Locale.ROOT));
 
         String bestCefr = ranked.stream()
                 .map(RankedSense::cefrLevel)
@@ -149,7 +171,8 @@ public class DictionaryClient {
                 synonyms.stream().limit(12).toList(),
                 idioms.stream().limit(6).toList(),
                 ranked,
-                relations
+                relations,
+                antonyms.stream().limit(12).toList()
         ));
     }
 
@@ -195,6 +218,75 @@ public class DictionaryClient {
                 .sorted(Comparator.comparingInt(s -> suggestionDistance(cleaned, s)))
                 .limit(8)
                 .toList();
+    }
+
+    public Map<String, Double> fetchFrequencies(Collection<String> rawTerms) {
+        List<String> terms = rawTerms.stream()
+                .filter(Objects::nonNull)
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isBlank() && s.length() <= 80)
+                .distinct()
+                .toList();
+        Map<String, CompletableFuture<Optional<Double>>> futures = new LinkedHashMap<>();
+        for (String term : terms) {
+            futures.put(term, CompletableFuture.supplyAsync(
+                    () -> frequencyCache.computeIfAbsent(term, this::requestFrequency), executor));
+        }
+        CompletableFuture.allOf(futures.values().toArray(CompletableFuture[]::new)).join();
+        Map<String, Double> result = new LinkedHashMap<>();
+        futures.forEach((term, future) -> future.join().ifPresent(frequency -> result.put(term, frequency)));
+        return result;
+    }
+
+    private Optional<Double> requestFrequency(String term) {
+        try {
+            String url = "https://api.datamuse.com/words?sp=" + encodeQuery(term) + "&qe=sp&md=f&max=1";
+            String body = getBody(url);
+            if (body == null || !body.trim().startsWith("[")) {
+                return Optional.empty();
+            }
+            JsonNode array = objectMapper.readTree(body);
+            if (!array.isArray() || array.isEmpty()) {
+                return Optional.empty();
+            }
+            for (JsonNode tag : array.get(0).path("tags")) {
+                String value = tag.asText("");
+                if (value.startsWith("f:")) {
+                    return Optional.of(Double.parseDouble(value.substring(2)));
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Datamuse frequency lookup failed for '{}': {}", term, e.getMessage());
+        }
+        return Optional.empty();
+    }
+
+    private LexicalRelations fetchDatamuseLexicalRelations(String query) {
+        return new LexicalRelations(
+                fetchDatamuseLexicalRelation("syn", query),
+                fetchDatamuseLexicalRelation("ant", query)
+        );
+    }
+
+    private List<String> fetchDatamuseLexicalRelation(String relation, String query) {
+        try {
+            String url = "https://api.datamuse.com/words?rel_" + relation + "=" + encodeQuery(query) + "&max=12";
+            String body = getBody(url);
+            if (body == null || !body.trim().startsWith("[")) {
+                return List.of();
+            }
+            LinkedHashSet<String> result = new LinkedHashSet<>();
+            for (JsonNode node : objectMapper.readTree(body)) {
+                String word = node.path("word").asText("").trim().toLowerCase(Locale.ROOT);
+                if (!word.isBlank() && word.length() <= 80 && !word.equalsIgnoreCase(query)) {
+                    result.add(word);
+                }
+            }
+            return result.stream().limit(12).toList();
+        } catch (Exception e) {
+            log.debug("Datamuse {} lookup failed for '{}': {}", relation, query, e.getMessage());
+            return List.of();
+        }
     }
 
     public List<ParsedRelated> fetchWordFamily(String headword) {
@@ -414,6 +506,12 @@ public class DictionaryClient {
                             entry.synonyms.add(s);
                         }
                     }
+                    for (JsonNode ant : meaning.path("antonyms")) {
+                        String a = ant.asText("").trim().toLowerCase(Locale.ROOT);
+                        if (!a.isEmpty() && entry.antonyms.size() < 10) {
+                            entry.antonyms.add(a);
+                        }
+                    }
                     for (JsonNode defNode : meaning.path("definitions")) {
                         String def = defNode.path("definition").asText("").trim();
                         if (def.isEmpty()) continue;
@@ -423,7 +521,15 @@ public class DictionaryClient {
                         if (!ex.isEmpty()) {
                             exs.add(ex);
                         }
-                        entry.senses.add(new ParsedSense(pos, null, null, def, exs, "FreeDict", idx++));
+                        LinkedHashSet<String> senseSynonyms = jsonTextSet(defNode.path("synonyms"));
+                        LinkedHashSet<String> senseAntonyms = jsonTextSet(defNode.path("antonyms"));
+                        entry.synonyms.addAll(senseSynonyms);
+                        entry.antonyms.addAll(senseAntonyms);
+                        entry.senses.add(new ParsedSense(
+                                pos, null, null, def, exs, "FreeDict", idx++,
+                                senseSynonyms.stream().limit(8).toList(),
+                                senseAntonyms.stream().limit(8).toList()
+                        ));
                     }
                 }
             }
@@ -550,6 +656,8 @@ public class DictionaryClient {
                 if (dup.isPresent()) {
                     MutableSense existing = dup.get();
                     existing.examples.addAll(s.examples());
+                    existing.synonyms.addAll(s.synonyms());
+                    existing.antonyms.addAll(s.antonyms());
                     if (existing.cefr == null && s.cefrLevel() != null) {
                         existing.cefr = s.cefrLevel();
                     }
@@ -568,6 +676,8 @@ public class DictionaryClient {
                     ms.grammar = s.grammarInfo();
                     ms.definition = s.definition();
                     ms.examples.addAll(s.examples());
+                    ms.synonyms.addAll(s.synonyms());
+                    ms.antonyms.addAll(s.antonyms());
                     ms.source = s.source();
                     ms.score = score;
                     merged.add(ms);
@@ -598,7 +708,9 @@ public class DictionaryClient {
                         m.definition,
                         m.examples.stream().limit(4).toList(),
                         m.source,
-                        m.score
+                        m.score,
+                        m.synonyms.stream().limit(8).toList(),
+                        m.antonyms.stream().limit(8).toList()
                 ))
                 .toList();
     }
@@ -730,6 +842,17 @@ public class DictionaryClient {
         }
     }
 
+    private static LinkedHashSet<String> jsonTextSet(JsonNode array) {
+        LinkedHashSet<String> result = new LinkedHashSet<>();
+        for (JsonNode node : array) {
+            String value = node.asText("").trim().toLowerCase(Locale.ROOT);
+            if (!value.isBlank() && value.length() <= 100) {
+                result.add(value);
+            }
+        }
+        return result;
+    }
+
     private static String firstNonBlank(List<String> values) {
         return values.stream().filter(v -> v != null && !v.isBlank()).findFirst().orElse(null);
     }
@@ -750,6 +873,8 @@ public class DictionaryClient {
         String grammar;
         String definition;
         final LinkedHashSet<String> examples = new LinkedHashSet<>();
+        final LinkedHashSet<String> synonyms = new LinkedHashSet<>();
+        final LinkedHashSet<String> antonyms = new LinkedHashSet<>();
         String source;
         int score;
     }
