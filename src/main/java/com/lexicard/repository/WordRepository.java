@@ -40,7 +40,9 @@ public interface WordRepository extends JpaRepository<WordEntity, Long> {
            OR LOWER(COALESCE(w.note, '')) LIKE LOWER(CONCAT('%', :q, '%'))
            OR EXISTS (
                 SELECT 1 FROM WordSenseEntity s
-                WHERE s.word = w AND LOWER(s.definition) LIKE LOWER(CONCAT('%', :q, '%'))
+                WHERE s.word = w
+                  AND (LOWER(s.definition) LIKE LOWER(CONCAT('%', :q, '%'))
+                       OR LOWER(s.examplesJson) LIKE LOWER(CONCAT('%', :q, '%')))
            )
         ORDER BY w.createdAt DESC
         """)

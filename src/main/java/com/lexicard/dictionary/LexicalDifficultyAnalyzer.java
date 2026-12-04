@@ -84,6 +84,37 @@ public class LexicalDifficultyAnalyzer {
             String originalHeadword,
             Collection<String> knownHeadwords
     ) {
+        List<Candidate> candidates = buildCandidates(sourceText, originalHeadword, knownHeadwords);
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+        List<Candidate> selectedForFrequency = selectForFrequencyLookup(candidates);
+        Map<String, Double> frequencies = dictionaryClient.fetchFrequencies(
+                selectedForFrequency.stream().map(c -> c.text).toList());
+        return rankCandidates(selectedForFrequency, frequencies);
+    }
+
+    /**
+     * Same candidate rules, but without network frequency lookups. Used when a legacy
+     * sentence card must be converted to a normal example immediately.
+     */
+    public List<String> findHardestLocalCandidates(
+            String sourceText,
+            String originalHeadword,
+            Collection<String> knownHeadwords
+    ) {
+        List<Candidate> candidates = buildCandidates(sourceText, originalHeadword, knownHeadwords);
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+        return rankCandidates(selectForFrequencyLookup(candidates), Map.of());
+    }
+
+    private List<Candidate> buildCandidates(
+            String sourceText,
+            String originalHeadword,
+            Collection<String> knownHeadwords
+    ) {
         List<String> tokens = tokenize(sourceText);
         if (tokens.size() < 2) {
             return List.of();
@@ -109,15 +140,11 @@ public class LexicalDifficultyAnalyzer {
             }
             return phraseHeadword && c.text.contains(" ") && containsPhrase(original, c.text);
         });
-        if (candidates.isEmpty()) {
-            return List.of();
-        }
+        return new ArrayList<>(candidates.values());
+    }
 
-        List<Candidate> selectedForFrequency = selectForFrequencyLookup(candidates.values());
-        Map<String, Double> frequencies = dictionaryClient.fetchFrequencies(
-                selectedForFrequency.stream().map(c -> c.text).toList());
-
-        return selectedForFrequency.stream()
+    private List<String> rankCandidates(List<Candidate> selected, Map<String, Double> frequencies) {
+        return selected.stream()
                 .filter(c -> c.type != CandidateType.WORD
                         || isUsableWordFrequency(frequencies.get(c.text)))
                 .map(c -> c.withScore(difficultyScore(c, frequencies.get(c.text))))

@@ -45,6 +45,9 @@ public class WordService {
             "i", "you", "he", "she", "it", "we", "they", "there", "this", "that", "these", "those",
             "someone", "somebody", "something", "anyone", "anybody", "anything", "everyone", "everything"
     );
+    private static final List<String> DICTIONARY_PRIORITY =
+            List.of("Cambridge", "Oxford", "FreeDict", "Wiktionary");
+    private static final String PLACEHOLDER_DEFINITION = "Значение уточняется по словарям";
 
     private final WordRepository wordRepository;
     private final WordSenseRepository senseRepository;
@@ -183,6 +186,15 @@ public class WordService {
                 continue;
             }
 
+            if (looksLikeSentence(english)) {
+                if (createContextCard(english, english, russian) != null) {
+                    imported++;
+                } else {
+                    skipped++;
+                }
+                continue;
+            }
+
             boolean singleWord = !english.contains(" ");
             String firstToken = normalizer.clean(english).split("\\s+")[0];
             boolean lexicalPhrase = !singleWord && english.split("\\s+").length <= 6
@@ -258,9 +270,7 @@ public class WordService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Слово не найдено"));
         relationRepository.deleteByRelatedWordIgnoreCaseAndRelationType(word.getHeadword(), "EXTRACTED");
         wordRepository.delete(word);
-        headwordCache.remove(word.getHeadword());
-        headwordIdCache.remove(word.getHeadword().toLowerCase(Locale.ROOT));
-        normalizedHeadwordIdCache.remove(normalizer.toBaseForm(word.getHeadword()));
+        forgetHeadword(word);
     }
 
     @Transactional
@@ -270,10 +280,12 @@ public class WordService {
         String lookupHeadword = shouldLookupDictionaries(w.getHeadword())
                 ? normalizer.toBaseForm(w.getHeadword())
                 : w.getHeadword();
-        AggregatedLookup lookup = dictionaryClient.lookupExact(lookupHeadword)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Не удалось обновить данные из словарей"));
-
-        replaceDictionaryContent(w, lookup);
+        Optional<AggregatedLookup> lookup = dictionaryClient.lookupExact(lookupHeadword);
+        if (lookup.isPresent()) {
+            replaceDictionaryContent(w, lookup.get());
+        }
+        // Even when dictionaries are temporarily unavailable, the card stays readable
+        // and the background worker retries instead of returning a 502 to the UI.
         queueEnrichment(w);
         return toDto(w);
     }
@@ -484,6 +496,8 @@ public class WordService {
         Map<String, ExampleDto> knownTranslations = collectExampleTranslations(word);
         applyLookup(word, lookup);
         mergeSensesAndRelations(word, lookup, 1, knownTranslations);
+        keepPreferredDictionarySenses(word);
+        mergePlaceholderSense(word);
         word.setDictionaryEnrichedAt(Instant.now());
         wordRepository.save(word);
 
@@ -494,6 +508,81 @@ public class WordService {
             word.setAntonymsJson("[]");
             wordRepository.save(word);
         }
+    }
+
+    /**
+     * Only one dictionary supplies definitions for a card. Cambridge wins over Oxford,
+     * then FreeDict and Wiktionary; lower-priority senses are removed after a merge.
+     */
+    private void keepPreferredDictionarySenses(WordEntity word) {
+        List<WordSenseEntity> senses = senseRepository.findByWordIdOrderBySortOrderAsc(word.getId());
+        List<WordSenseEntity> dictionarySenses = senses.stream()
+                .filter(s -> dictionaryRank(s.getSource()) < 100)
+                .toList();
+        if (dictionarySenses.isEmpty()) {
+            reconcileSources(word);
+            return;
+        }
+        int bestRank = dictionarySenses.stream()
+                .mapToInt(s -> dictionaryRank(s.getSource()))
+                .min()
+                .orElse(100);
+        for (WordSenseEntity sense : dictionarySenses) {
+            if (dictionaryRank(sense.getSource()) > bestRank) {
+                senseRepository.delete(sense);
+            }
+        }
+        reconcileSources(word);
+    }
+
+    private void mergePlaceholderSense(WordEntity word) {
+        List<WordSenseEntity> senses = senseRepository.findByWordIdOrderBySortOrderAsc(word.getId());
+        WordSenseEntity placeholder = senses.stream()
+                .filter(s -> "Extraction".equals(s.getSource())
+                        && PLACEHOLDER_DEFINITION.equals(s.getDefinition()))
+                .findFirst()
+                .orElse(null);
+        WordSenseEntity target = senses.stream()
+                .filter(s -> dictionaryRank(s.getSource()) < 100)
+                .findFirst()
+                .orElse(null);
+        if (placeholder == null || target == null) {
+            return;
+        }
+        List<ExampleDto> examples = new ArrayList<>(readExamples(target.getExamplesJson()));
+        for (ExampleDto example : readExamples(placeholder.getExamplesJson())) {
+            if (examples.stream().noneMatch(e -> e.text().equalsIgnoreCase(example.text()))) {
+                examples.add(example);
+            }
+        }
+        target.setExamplesJson(writeJson(examples));
+        senseRepository.save(target);
+        senseRepository.delete(placeholder);
+        reconcileSources(word);
+    }
+
+    private void reconcileSources(WordEntity word) {
+        Set<String> present = senseRepository.findByWordIdOrderBySortOrderAsc(word.getId()).stream()
+                .map(WordSenseEntity::getSource)
+                .filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        LinkedHashSet<String> sources = new LinkedHashSet<>();
+        for (String source : readList(word.getSourcesJson(), new TypeReference<List<String>>() {})) {
+            if (dictionaryRank(source) >= 100 || present.contains(source)) {
+                sources.add(source);
+            }
+        }
+        for (String source : DICTIONARY_PRIORITY) {
+            if (present.contains(source)) {
+                sources.add(source);
+            }
+        }
+        word.setSourcesJson(writeJson(sources));
+    }
+
+    private static int dictionaryRank(String source) {
+        int index = DICTIONARY_PRIORITY.indexOf(source);
+        return index < 0 ? 100 : index;
     }
 
     private void ensureImportedContextExample(WordEntity word) {
@@ -575,6 +664,170 @@ public class WordService {
             wordRepository.save(word);
         }
         return complete;
+    }
+
+    /**
+     * One-time (idempotent) conversion of legacy Yandex sentence cards: the sentence
+     * becomes an example of the hard word card, and the sentence card is removed.
+     */
+    public int consolidateSentenceCards() {
+        List<Long> sentenceIds = wordRepository.findAll().stream()
+                .filter(WordEntity::isYandexImport)
+                .filter(w -> looksLikeSentence(w.getOriginalInput() == null
+                        ? w.getHeadword() : w.getOriginalInput()))
+                .map(WordEntity::getId)
+                .toList();
+        int processed = 0;
+        for (Long id : sentenceIds) {
+            try {
+                transactionTemplate.executeWithoutResult(transaction -> consolidateSentenceCard(id));
+                processed++;
+            } catch (Exception e) {
+                log.warn("Could not consolidate sentence card {}", id, e);
+            }
+        }
+        if (processed > 0) {
+            log.info("Converted {} sentence cards into examples", processed);
+        }
+        return processed;
+    }
+
+    private void consolidateSentenceCard(Long id) {
+        WordEntity source = wordRepository.findById(id).orElse(null);
+        if (source == null) {
+            return;
+        }
+        String sentence = source.getOriginalInput() == null ? source.getHeadword() : source.getOriginalInput();
+        if (!looksLikeSentence(sentence)) {
+            return;
+        }
+        String translation = importedRussianTranslation(source);
+        WordEntity target = findExtractedTarget(source);
+        if (target == null) {
+            target = createContextCard(sentence, source.getHeadword(), translation);
+        }
+        if (target == null || target.getId().equals(source.getId())) {
+            return;
+        }
+        addExampleToFirstSense(target, sentence, translation, true);
+        senseRepository.deleteByWordId(source.getId());
+        relationRepository.deleteByWordId(source.getId());
+        wordRepository.delete(source);
+        forgetHeadword(source);
+    }
+
+    private WordEntity findExtractedTarget(WordEntity source) {
+        for (WordRelationEntity relation : relationRepository.findByWordIdOrderByFrequencyDescIdAsc(source.getId())) {
+            if ("EXTRACTED".equals(relation.getRelationType())) {
+                WordEntity target = findExistingByNormalizedHeadword(relation.getRelatedWord());
+                if (target != null) {
+                    return target;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Creates a card for the locally hardest candidate without waiting for network
+     * dictionaries; background enrichment fills its definitions later.
+     */
+    private WordEntity createContextCard(String sentence, String originalHeadword, String translation) {
+        List<String> candidates = new ArrayList<>(difficultyAnalyzer.findHardestLocalCandidates(
+                sentence, originalHeadword, knownHeadwords()));
+        if (candidates.isEmpty()) {
+            candidates.addAll(localFallbackCandidates(sentence));
+        }
+        String sourceBase = normalizer.toBaseForm(originalHeadword);
+        List<String> usable = candidates.stream()
+                .map(normalizer::toBaseForm)
+                .filter(headword -> !headword.isBlank() && headword.length() <= MAX_HEADWORD_LENGTH)
+                .filter(headword -> !headword.equals(sourceBase) && !looksLikeSentence(headword))
+                .distinct()
+                .limit(8)
+                .toList();
+
+        // Reuse an existing card first, preferring the longest (most specific) match.
+        List<String> existingFirst = usable.stream()
+                .sorted(Comparator.comparingInt(String::length).reversed())
+                .toList();
+        for (String headword : existingFirst) {
+            WordEntity existing = findExistingByNormalizedHeadword(headword);
+            if (existing != null) {
+                addExampleToFirstSense(existing, sentence, translation, true);
+                return existing;
+            }
+        }
+
+        for (String headword : usable.stream().limit(5).toList()) {
+            WordEntity entity = new WordEntity();
+            entity.setHeadword(headword);
+            entity.setOriginalInput(headword);
+            entity.setPhrase(normalizer.isPhrase(headword));
+            entity.setSourcesJson(writeJson(List.of("Extraction")));
+            entity.setEnrichmentStatus(EnrichmentStatus.PENDING);
+            entity.setNextEnrichmentAt(Instant.now());
+            WordEntity saved = wordRepository.save(entity);
+            registerHeadword(saved);
+            addExampleToFirstSense(saved, sentence, translation, true);
+            return saved;
+        }
+        return null;
+    }
+
+    private List<String> localFallbackCandidates(String sentence) {
+        return Arrays.stream(normalizer.clean(sentence).split("\\s+"))
+                .filter(token -> token.length() >= 3 && token.chars().anyMatch(Character::isLetter))
+                .sorted(Comparator.comparingInt(String::length).reversed())
+                .limit(3)
+                .toList();
+    }
+
+    private void addExampleToFirstSense(WordEntity word, String sentence, String translation, boolean createPlaceholder) {
+        if (sentence == null || sentence.isBlank()) {
+            return;
+        }
+        List<WordSenseEntity> senses = senseRepository.findByWordIdOrderBySortOrderAsc(word.getId());
+        if (senses.isEmpty()) {
+            if (!createPlaceholder) {
+                return;
+            }
+            WordSenseEntity sense = new WordSenseEntity();
+            sense.setWord(word);
+            sense.setSortOrder(1);
+            sense.setPartOfSpeech(word.isPhrase() ? "phrase" : "word");
+            sense.setDefinition(PLACEHOLDER_DEFINITION);
+            sense.setSource("Extraction");
+            sense.setImportanceScore(1);
+            sense.setExamplesJson(writeJson(List.of(new ExampleDto(
+                    sentence, translation, translation == null ? null : "Yandex"))));
+            senseRepository.save(sense);
+            return;
+        }
+
+        WordSenseEntity sense = senses.get(0);
+        List<ExampleDto> examples = new ArrayList<>(readExamples(sense.getExamplesJson()));
+        for (int i = 0; i < examples.size(); i++) {
+            ExampleDto existing = examples.get(i);
+            if (existing.text().equalsIgnoreCase(sentence)) {
+                if ((existing.translation() == null || existing.translation().isBlank())
+                        && translation != null && !translation.isBlank()) {
+                    examples.set(i, new ExampleDto(existing.text(), translation, "Yandex"));
+                    sense.setExamplesJson(writeJson(examples));
+                    senseRepository.save(sense);
+                }
+                return;
+            }
+        }
+        examples.add(0, new ExampleDto(sentence, translation, translation == null ? null : "Yandex"));
+        sense.setExamplesJson(writeJson(examples));
+        senseRepository.save(sense);
+    }
+
+    private void forgetHeadword(WordEntity word) {
+        headwordCache.remove(word.getHeadword());
+        headwordIdCache.remove(word.getHeadword().toLowerCase(Locale.ROOT));
+        normalizedHeadwordIdCache.remove(normalizer.toBaseForm(word.getHeadword()));
     }
 
     private void extractHardestExpression(WordEntity source) {
@@ -679,7 +932,6 @@ public class WordService {
         WordEntity entity = new WordEntity();
         entity.setHeadword(resolvedHeadword);
         entity.setOriginalInput(candidate);
-        entity.setExtractedFromId(source.getId());
         entity.setPhrase(normalizer.isPhrase(resolvedHeadword));
         entity.setEnrichmentStatus(EnrichmentStatus.PENDING);
         entity.setNextEnrichmentAt(Instant.now());
@@ -730,7 +982,8 @@ public class WordService {
             return false;
         }
         String trimmed = text.trim();
-        return trimmed.split("\\s+").length >= 7 || trimmed.matches(".*[.!?][\\\"']?$");
+        int tokens = trimmed.split("\\s+").length;
+        return tokens >= 7 || (tokens >= 4 && trimmed.matches(".*[.!?][\\\"']?$"));
     }
 
     private static boolean usableRussianTranslation(String value) {
@@ -957,10 +1210,21 @@ public class WordService {
                 ))
                 .toList();
 
-        SourceCardDto extractedFrom = w.getExtractedFromId() == null ? null : wordRepository.findById(w.getExtractedFromId())
-                .map(source -> new SourceCardDto(source.getId(), source.getHeadword()))
-                .orElse(null);
-
+        Set<String> senseSources = senses.stream()
+                .map(SenseDto::source)
+                .filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        LinkedHashSet<String> sources = new LinkedHashSet<>();
+        for (String source : readList(w.getSourcesJson(), new TypeReference<List<String>>() {})) {
+            if (dictionaryRank(source) >= 100 || senseSources.contains(source)) {
+                sources.add(source);
+            }
+        }
+        for (String source : DICTIONARY_PRIORITY) {
+            if (senseSources.contains(source)) {
+                sources.add(source);
+            }
+        }
         return new WordDto(
                 w.getId(),
                 w.getHeadword(),
@@ -971,7 +1235,7 @@ public class WordService {
                 w.getAudioUkUrl(),
                 w.getAudioUsUrl(),
                 w.getCefrLevel(),
-                readList(w.getSourcesJson(), new TypeReference<>() {}),
+                List.copyOf(sources),
                 readList(w.getCollocationsJson(), new TypeReference<>() {}),
                 readList(w.getSynonymsJson(), new TypeReference<>() {}),
                 readList(w.getAntonymsJson(), new TypeReference<>() {}),
@@ -987,7 +1251,6 @@ public class WordService {
                 w.getCreatedAt(),
                 senses,
                 relations,
-                extractedFrom,
                 w.getEnrichmentStatus(),
                 w.getEnrichmentError()
         );

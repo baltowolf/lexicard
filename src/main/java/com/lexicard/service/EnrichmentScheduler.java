@@ -26,6 +26,7 @@ public class EnrichmentScheduler {
     private final WordService wordService;
     private final int batchSize;
     private final ExecutorService executor;
+    private boolean sentenceCardsConsolidated;
 
     public EnrichmentScheduler(
             WordRepository wordRepository,
@@ -47,6 +48,15 @@ public class EnrichmentScheduler {
             initialDelayString = "${enrichment.initial-delay-ms:3000}"
     )
     public void processPendingCards() {
+        if (!sentenceCardsConsolidated) {
+            try {
+                wordService.consolidateSentenceCards();
+                sentenceCardsConsolidated = true;
+            } catch (Exception e) {
+                log.warn("Sentence card consolidation failed; will retry", e);
+                return;
+            }
+        }
         List<Long> ids = wordRepository.findIdsForEnrichment(Instant.now(), PageRequest.of(0, batchSize));
         if (ids.isEmpty()) {
             return;

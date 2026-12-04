@@ -30,6 +30,25 @@ class DictionaryClientLogicTest {
     }
 
     @Test
+    void usesOnlyTheHighestPriorityDictionaryThatHasDefinitions() {
+        SourceEntry cambridge = new SourceEntry();
+        cambridge.sourceName = "Cambridge";
+        cambridge.senses.add(new ParsedSense("noun", "B1", null, "Cambridge definition",
+                List.of(), "Cambridge", 0));
+        SourceEntry oxford = new SourceEntry();
+        oxford.sourceName = "Oxford";
+        oxford.senses.add(new ParsedSense("noun", "B2", null, "Oxford definition",
+                List.of(), "Oxford", 0));
+        SourceEntry emptyOxford = new SourceEntry();
+        emptyOxford.sourceName = "Oxford";
+
+        assertThat(DictionaryClient.selectPreferredEntries(List.of(emptyOxford, oxford, cambridge)))
+                .containsExactly(cambridge);
+        assertThat(DictionaryClient.selectPreferredEntries(List.of(emptyOxford, oxford)))
+                .containsExactly(oxford);
+    }
+
+    @Test
     void ranksImportantSensesFirstWithoutDiscardingLexicalRelations() {
         SourceEntry oxford = new SourceEntry();
         oxford.sourceName = "Oxford";

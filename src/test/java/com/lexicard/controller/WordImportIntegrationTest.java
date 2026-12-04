@@ -18,7 +18,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -26,14 +25,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -83,20 +80,21 @@ class WordImportIntegrationTest {
                         .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(4))
-                .andExpect(jsonPath("$.imported").value(3))
-                .andExpect(jsonPath("$.duplicates").value(1))
+                .andExpect(jsonPath("$.imported").value(2))
+                .andExpect(jsonPath("$.duplicates").value(2))
                 .andExpect(jsonPath("$.skipped").value(0));
 
-        // Saved translation of a sentence is searchable and becomes the only sense.
+        // A sentence becomes an example on the hard-word card; the sentence card is not created.
         mockMvc.perform(get("/api/words").param("q", "На кладбище"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].headword").value("Someone was weeping in the cemetery."))
-                .andExpect(jsonPath("$[0].phrase").value(true))
-                .andExpect(jsonPath("$[0].sources[0]").value("Yandex"))
-                .andExpect(jsonPath("$[0].senses[0].definition").value("На кладбище кто-то плакал."))
-                .andExpect(jsonPath("$[0].senses[0].source").value("Yandex"))
+                .andExpect(jsonPath("$[0].headword").value("cemetery"))
+                .andExpect(jsonPath("$[0].phrase").value(false))
+                .andExpect(jsonPath("$[0].sources[0]").value("Extraction"))
+                .andExpect(jsonPath("$[0].senses[0].source").value("Extraction"))
                 .andExpect(jsonPath("$[0].senses[0].examples[0].text").value("Someone was weeping in the cemetery."))
                 .andExpect(jsonPath("$[0].senses[0].examples[0].translation").value("На кладбище кто-то плакал."));
+
+        assertThat(wordRepository.findByHeadwordIgnoreCase("Someone was weeping in the cemetery.")).isEmpty();
 
         // ru-en records use the translation side as the English headword.
         mockMvc.perform(get("/api/words").param("q", "fidelity"))
@@ -128,7 +126,7 @@ class WordImportIntegrationTest {
     }
 
     @Test
-    void extractsRareWordAsSeparateLinkedCardAndTranslatesItsExamples() throws Exception {
+    void importsSentenceAsExampleOnHardWordCardAndKeepsItAfterEnrichment() throws Exception {
         mockMvc.perform(post("/api/words/import")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -137,57 +135,108 @@ class WordImportIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.imported").value(1));
 
-        when(dictionaryClient.fetchFrequencies(anyCollection())).thenAnswer(invocation -> {
-            Map<String, Double> result = new LinkedHashMap<>();
-            for (String term : invocation.<java.util.Collection<String>>getArgument(0)) {
-                result.put(term, switch (term) {
-                    case "weep" -> 3.014342;
-                    // Rarer according to the model, but absent from the mocked dictionaries:
-                    // extraction must fall back to the next plausible candidate.
-                    case "cemetery" -> 0.5;
-                    default -> 10_000.0;
+        assertThat(wordRepository.findByHeadwordIgnoreCase("Someone was weeping in the cemetery.")).isEmpty();
+        WordEntity card = wordRepository.findByHeadwordIgnoreCase("cemetery").orElseThrow();
+        assertThat(card.getExtractedFromId()).isNull();
+        assertThat(senseRepository.findByWordIdOrderBySortOrderAsc(card.getId()))
+                .singleElement()
+                .satisfies(sense -> {
+                    assertThat(sense.getDefinition()).isEqualTo("Значение уточняется по словарям");
+                    assertThat(sense.getExamplesJson()).contains("На кладбище кто-то плакал.");
                 });
-            }
-            return result;
-        });
-        AggregatedLookup weepLookup = new AggregatedLookup(
-                "weep", false, null, null, null, null, "C1", List.of("Oxford"),
-                List.of(), List.of("cry"), List.of(), List.of(
-                new RankedSense("verb", "C1", null, "to cry", List.of("She was weeping."),
-                        "Oxford", 80, List.of("cry"), List.of("laugh"))),
-                List.of(new ParsedRelated("weeper", "noun", "DERIVATION", null, null, 1)),
-                List.of("laugh"));
-        when(dictionaryClient.lookupExact("weep")).thenReturn(Optional.of(weepLookup));
-        when(translationClient.translateToRussian("She was weeping."))
-                .thenReturn(Optional.of("Она плакала."));
 
-        WordEntity source = wordRepository.findByHeadwordIgnoreCase("Someone was weeping in the cemetery.")
-                .orElseThrow();
-        assertThat(wordRepository.findIdsForEnrichment(
-                Instant.now().plusSeconds(1), PageRequest.of(0, 10))).contains(source.getId());
-        wordService.enrichCard(source.getId());
-        wordService.enrichCard(source.getId()); // Idempotent: no second extracted card or relation.
+        AggregatedLookup cemeteryLookup = new AggregatedLookup(
+                "cemetery", false, null, null, null, null, "B1", List.of("Cambridge"),
+                List.of(), List.of(), List.of(), List.of(
+                new RankedSense("noun", "B1", null, "an area of ground where dead people are buried",
+                        List.of(), "Cambridge", 80)),
+                List.of(), List.of());
+        when(dictionaryClient.lookupExact("cemetery")).thenReturn(Optional.of(cemeteryLookup));
 
-        WordEntity extracted = wordRepository.findByHeadwordIgnoreCase("weep").orElseThrow();
-        wordService.enrichCard(extracted.getId());
+        wordService.enrichCard(card.getId());
 
-        mockMvc.perform(get("/api/words/" + source.getId()))
+        mockMvc.perform(get("/api/words/" + card.getId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enrichmentStatus").value("DONE"))
-                .andExpect(jsonPath("$.senses[0].definition").value("На кладбище кто-то плакал."))
-                .andExpect(jsonPath("$.relations.length()").value(1))
-                .andExpect(jsonPath("$.relations[0].relationType").value("EXTRACTED"))
-                .andExpect(jsonPath("$.relations[0].relatedWord").value("weep"));
+                .andExpect(jsonPath("$.senses.length()").value(1))
+                .andExpect(jsonPath("$.senses[0].source").value("Cambridge"))
+                .andExpect(jsonPath("$.senses[0].definition")
+                        .value("an area of ground where dead people are buried"))
+                .andExpect(jsonPath("$.senses[0].examples[0].text")
+                        .value("Someone was weeping in the cemetery."))
+                .andExpect(jsonPath("$.senses[0].examples[0].translation")
+                        .value("На кладбище кто-то плакал."));
+    }
 
-        mockMvc.perform(get("/api/words/" + extracted.getId()))
+    @Test
+    void sentenceImportReusesExistingHardWordCard() throws Exception {
+        WordEntity ally = new WordEntity();
+        ally.setHeadword("ally");
+        ally = wordRepository.save(ally);
+        WordSenseEntity allySense = new WordSenseEntity();
+        allySense.setWord(ally);
+        allySense.setSortOrder(1);
+        allySense.setDefinition("a person who helps and supports someone");
+        allySense.setSource("Cambridge");
+        senseRepository.save(allySense);
+
+        mockMvc.perform(post("/api/words/import")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"items":[{"text":"You've become an ally.","translation":"Ты стал моим союзником.","lang":"en-ru"}]}
+                                """))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.headword").value("weep"))
-                .andExpect(jsonPath("$.extractedFrom.id").value(source.getId()))
-                .andExpect(jsonPath("$.antonyms[0]").value("laugh"))
-                .andExpect(jsonPath("$.senses[0].synonyms[0]").value("cry"))
-                .andExpect(jsonPath("$.senses[0].antonyms[0]").value("laugh"))
-                .andExpect(jsonPath("$.senses[0].examples[0].text").value("She was weeping."))
-                .andExpect(jsonPath("$.senses[0].examples[0].translation").value("Она плакала."));
+                .andExpect(jsonPath("$.imported").value(1));
+
+        assertThat(wordRepository.findByHeadwordIgnoreCase("become")).isEmpty();
+        mockMvc.perform(get("/api/words/" + ally.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.senses[0].examples[0].text").value("You've become an ally."))
+                .andExpect(jsonPath("$.senses[0].examples[0].translation").value("Ты стал моим союзником."));
+    }
+
+    @Test
+    void consolidatesLegacySentenceCardIntoHardWordExample() {
+        WordEntity target = new WordEntity();
+        target.setHeadword("cemetery");
+        target.setSourcesJson("[\"Cambridge\"]");
+        target = wordRepository.save(target);
+        WordSenseEntity targetSense = new WordSenseEntity();
+        targetSense.setWord(target);
+        targetSense.setSortOrder(1);
+        targetSense.setDefinition("an area of ground where dead people are buried");
+        targetSense.setSource("Cambridge");
+        senseRepository.save(targetSense);
+
+        WordEntity source = new WordEntity();
+        source.setHeadword("Someone was weeping in the cemetery.");
+        source.setYandexImport(true);
+        source.setSourcesJson("[\"Yandex\"]");
+        source = wordRepository.save(source);
+        WordSenseEntity sourceSense = new WordSenseEntity();
+        sourceSense.setWord(source);
+        sourceSense.setSortOrder(1);
+        sourceSense.setDefinition("На кладбище кто-то плакал.");
+        sourceSense.setSource("Yandex");
+        senseRepository.save(sourceSense);
+        WordRelationEntity relation = new WordRelationEntity();
+        relation.setWord(source);
+        relation.setRelatedWord("cemetery");
+        relation.setRelationType("EXTRACTED");
+        relation.setExample(source.getHeadword());
+        relation.setExampleTranslation("На кладбище кто-то плакал.");
+        relationRepository.save(relation);
+
+        int processed = wordService.consolidateSentenceCards();
+
+        assertThat(processed).isEqualTo(1);
+        assertThat(wordRepository.findByHeadwordIgnoreCase(source.getHeadword())).isEmpty();
+        assertThat(senseRepository.findByWordIdOrderBySortOrderAsc(target.getId()))
+                .singleElement()
+                .satisfies(sense -> {
+                    assertThat(sense.getExamplesJson()).contains("Someone was weeping in the cemetery.");
+                    assertThat(sense.getExamplesJson()).contains("На кладбище кто-то плакал.");
+                });
     }
 
     @Test
@@ -257,7 +306,6 @@ class WordImportIntegrationTest {
         oldSense.setSynonymsJson("[\"old-synonym\"]");
         oldSense.setSource("Oxford");
         oldSense = senseRepository.save(oldSense);
-        long oldSenseId = oldSense.getId();
         WordRelationEntity oldRelation = new WordRelationEntity();
         oldRelation.setWord(saved);
         oldRelation.setRelatedWord("old-family");
@@ -275,11 +323,9 @@ class WordImportIntegrationTest {
         wordService.enrichCard(saved.getId());
 
         List<WordSenseEntity> senses = senseRepository.findByWordIdOrderBySortOrderAsc(saved.getId());
-        assertThat(senses).hasSize(2);
-        assertThat(senses).anyMatch(s -> s.getId().equals(oldSenseId)
-                && s.getDefinition().equals("old sense")
-                && s.getSynonymsJson().contains("old-synonym"));
-        assertThat(senses).anyMatch(s -> s.getDefinition().equals("new sense"));
+        assertThat(senses).hasSize(1);
+        assertThat(senses.get(0).getDefinition()).isEqualTo("new sense");
+        assertThat(senses.get(0).getSource()).isEqualTo("Cambridge");
         assertThat(relationRepository.findByWordIdOrderByFrequencyDescIdAsc(saved.getId()))
                 .extracting(WordRelationEntity::getRelatedWord)
                 .containsExactlyInAnyOrder("old-family", "new-family");

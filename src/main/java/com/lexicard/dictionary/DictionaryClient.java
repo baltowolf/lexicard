@@ -33,6 +33,8 @@ public class DictionaryClient {
     private static final Set<String> DERIVATION_PREFIXES = Set.of(
             "un", "in", "im", "il", "ir", "dis", "non", "re", "mis", "over", "under", "sub", "pre"
     );
+    private static final List<String> SOURCE_PRIORITY =
+            List.of("Cambridge", "Oxford", "FreeDict", "Wiktionary");
 
     private final CambridgeOxfordParser htmlParser;
     private final WordNormalizer normalizer;
@@ -96,6 +98,7 @@ public class DictionaryClient {
         freeDictFuture.join().ifPresent(entries::add);
         wiktionaryFuture.join().ifPresent(entries::add);
 
+        entries = selectPreferredEntries(entries);
         if (entries.isEmpty()) {
             return Optional.empty();
         }
@@ -759,6 +762,18 @@ public class DictionaryClient {
             }
         }
         return out;
+    }
+
+    static List<SourceEntry> selectPreferredEntries(List<SourceEntry> entries) {
+        for (String preferred : SOURCE_PRIORITY) {
+            List<SourceEntry> selected = entries.stream()
+                    .filter(e -> preferred.equals(e.sourceName) && !e.senses.isEmpty())
+                    .toList();
+            if (!selected.isEmpty()) {
+                return selected;
+            }
+        }
+        return List.of();
     }
 
     private static String resolveBestHeadword(List<SourceEntry> entries, String fallback) {

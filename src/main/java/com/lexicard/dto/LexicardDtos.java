@@ -84,8 +84,6 @@ public final class LexicardDtos {
         }
     }
 
-    public record SourceCardDto(Long id, String headword) {}
-
     public record WordDto(
             Long id,
             String headword,
@@ -112,7 +110,6 @@ public final class LexicardDtos {
             Instant createdAt,
             List<SenseDto> senses,
             List<RelationDto> relations,
-            SourceCardDto extractedFrom,
             EnrichmentStatus enrichmentStatus,
             String enrichmentError
     ) {}

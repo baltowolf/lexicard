@@ -593,6 +593,16 @@ body {
 }
 .source-context button:hover { text-decoration: underline; }
 .enrichment-FAILED { color: var(--soso); }
+.enrichment-note {
+    margin: 10px 0 2px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--surface-soft);
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+.enrichment-note-FAILED { border-left: 3px solid var(--soso); }
 .extracted-block { border: 1px solid var(--primary); }
 
 /* Connections */

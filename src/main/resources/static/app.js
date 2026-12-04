@@ -21,7 +21,7 @@ async function api(url, opts = {}) {
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;
     if (!res.ok) {
-        throw new Error(data?.message || data?.error || `Ошибка ${res.status}`);
+        throw new Error(data?.message || data?.detail || data?.error || `Ошибка ${res.status}`);
     }
     return data;
 }
@@ -303,19 +303,19 @@ function renderFullCard(card, { mode = 'library' } = {}) {
                 <div class="meta-badges">
                     <span class="status-pill status-${card.lastRating || 'NEW'}">${ratingLabel(card.lastRating)}</span>
                     ${card.enrichmentStatus && card.enrichmentStatus !== 'DONE' ? `
-                        <span class="src-tag enrichment-badge enrichment-${escapeHtml(card.enrichmentStatus)}"
-                              title="${escapeHtml(card.enrichmentError || 'Переводы и словарные связи дополняются в фоне')}">
-                            ${card.enrichmentStatus === 'FAILED' ? 'Обогащение не завершено' : 'Обогащается…'}
+                        <span class="src-tag enrichment-badge enrichment-${escapeHtml(card.enrichmentStatus)}">
+                            ${card.enrichmentStatus === 'FAILED' ? 'Обогащение не завершено' : 'Дополняется в фоне'}
                         </span>
                     ` : ''}
                     ${(card.sources || []).map((s) => `<span class="src-tag">${escapeHtml(s)}</span>`).join('')}
                 </div>
             </div>
 
-            ${card.extractedFrom ? `
-                <div class="source-context">
-                    Выделено из карточки
-                    <button type="button" data-open-source-card="${card.extractedFrom.id}">«${escapeHtml(card.extractedFrom.headword)}»</button>
+            ${card.enrichmentStatus && card.enrichmentStatus !== 'DONE' ? `
+                <div class="enrichment-note enrichment-note-${escapeHtml(card.enrichmentStatus)}">
+                    ${card.enrichmentStatus === 'FAILED'
+                        ? `Не удалось завершить обогащение${card.enrichmentError ? `: ${escapeHtml(card.enrichmentError)}` : ''}. Нажмите «Повторить обогащение» ниже.`
+                        : 'Дополняем определения, синонимы, антонимы и переводы примеров в фоне. Карточкой уже можно пользоваться.'}
                 </div>
             ` : ''}
 
@@ -406,14 +406,6 @@ function bindCardEvents(container) {
         btn.addEventListener('click', () => toggleExampleTranslation(btn));
     });
 
-    container.querySelectorAll('[data-open-source-card]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            switchTab('library');
-            state.activeCardId = Number(btn.dataset.openSourceCard);
-            renderLibrary();
-        });
-    });
-
     container.querySelectorAll('.toggle-senses').forEach((btn) => {
         btn.addEventListener('click', () => {
             const hidden = container.querySelectorAll('.extra-sense.hidden');
@@ -481,9 +473,14 @@ function bindCardEvents(container) {
                 const updated = await api(`/api/words/${btn.dataset.refreshId}/refresh`, { method: 'POST' });
                 replaceWordInState(updated);
                 renderLibrary();
-                showFeedback('Карточка обновлена из словарей', 'ok');
+                showFeedback(updated.enrichmentStatus === 'DONE'
+                    ? 'Карточка обновлена из словарей'
+                    : 'Карточка обновлена; переводы и связи дополняются в фоне', 'ok');
             } catch (err) {
                 showFeedback(err.message, 'err');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Обновить';
             }
         });
     });
