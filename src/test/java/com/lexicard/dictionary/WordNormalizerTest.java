@@ -21,6 +21,23 @@ class WordNormalizerTest {
     }
 
     @Test
+    void restoresSilentEWithoutCorruptingRegularPastForms() {
+        assertThat(normalizer.toBaseForm("increased")).isEqualTo("increase");
+        assertThat(normalizer.toBaseForm("based")).isEqualTo("base");
+        assertThat(normalizer.toBaseForm("released")).isEqualTo("release");
+        assertThat(normalizer.toBaseForm("decreased")).isEqualTo("decrease");
+        assertThat(normalizer.toBaseForm("surprised")).isEqualTo("surprise");
+        assertThat(normalizer.toBaseForm("focused")).isEqualTo("focus");
+        assertThat(normalizer.toBaseForm("passed")).isEqualTo("pass");
+        assertThat(normalizer.toBaseForm("headaches")).isEqualTo("headache");
+        assertThat(normalizer.toBaseForm("matches")).isEqualTo("match");
+        assertThat(normalizer.toBaseForm("caches")).isEqualTo("cache");
+        assertThat(normalizer.toBaseForm("called")).isEqualTo("call");
+        assertThat(normalizer.toBaseForm("calling")).isEqualTo("call");
+        assertThat(normalizer.toBaseForm("stopped")).isEqualTo("stop");
+    }
+
+    @Test
     void preservesBaseWordsEndingInSOrIng() {
         assertThat(normalizer.toBaseForm("news")).isEqualTo("news");
         assertThat(normalizer.toBaseForm("building")).isEqualTo("building");

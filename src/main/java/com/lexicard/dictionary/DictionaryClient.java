@@ -23,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 @Component
 public class DictionaryClient {
@@ -134,10 +135,6 @@ public class DictionaryClient {
             return Optional.empty();
         }
 
-        ranked.forEach(s -> {
-            synonyms.addAll(s.synonyms());
-            antonyms.addAll(s.antonyms());
-        });
         LexicalRelations lexicalRelations = lexicalRelationsFuture.join();
         // Datamuse/WordNet relations are word-level. Use them only as a fallback,
         // never as synonyms of every individual sense.
@@ -229,12 +226,21 @@ public class DictionaryClient {
                 .toList();
         Map<String, CompletableFuture<Optional<Double>>> futures = new LinkedHashMap<>();
         for (String term : terms) {
-            futures.put(term, CompletableFuture.supplyAsync(
-                    () -> frequencyCache.computeIfAbsent(term, this::requestFrequency), executor));
+            futures.put(term, CompletableFuture.supplyAsync(() -> frequencyForTerm(term), executor));
         }
         CompletableFuture.allOf(futures.values().toArray(CompletableFuture[]::new)).join();
         Map<String, Double> result = new LinkedHashMap<>();
         futures.forEach((term, future) -> future.join().ifPresent(frequency -> result.put(term, frequency)));
+        return result;
+    }
+
+    private Optional<Double> frequencyForTerm(String term) {
+        Optional<Double> cached = frequencyCache.get(term);
+        if (cached != null) {
+            return cached;
+        }
+        Optional<Double> result = requestFrequency(term);
+        result.ifPresent(frequency -> frequencyCache.put(term, Optional.of(frequency)));
         return result;
     }
 
@@ -523,8 +529,6 @@ public class DictionaryClient {
                         }
                         LinkedHashSet<String> senseSynonyms = jsonTextSet(defNode.path("synonyms"));
                         LinkedHashSet<String> senseAntonyms = jsonTextSet(defNode.path("antonyms"));
-                        entry.synonyms.addAll(senseSynonyms);
-                        entry.antonyms.addAll(senseAntonyms);
                         entry.senses.add(new ParsedSense(
                                 pos, null, null, def, exs, "FreeDict", idx++,
                                 senseSynonyms.stream().limit(8).toList(),
@@ -693,12 +697,7 @@ public class DictionaryClient {
             }
         }
 
-        boolean anyWithExample = merged.stream().anyMatch(m -> !m.examples.isEmpty());
-        List<MutableSense> filtered = anyWithExample
-                ? merged.stream().filter(m -> !m.examples.isEmpty()).toList()
-                : merged;
-
-        return filtered.stream()
+        return merged.stream()
                 .sorted(Comparator.comparingInt((MutableSense m) -> m.score).reversed())
                 .limit(12)
                 .map(m -> new RankedSense(
@@ -831,7 +830,12 @@ public class DictionaryClient {
                     .header("Accept-Language", "en-US,en;q=0.9")
                     .GET()
                     .build();
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            // HttpRequest.timeout does not reliably cover a stalled response body.
+            // A hard deadline keeps one slow dictionary from blocking the whole enrichment queue.
+            HttpResponse<String> resp = httpClient
+                    .sendAsync(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                    .orTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                    .join();
             if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
                 return resp.body();
             }

@@ -11,5 +11,6 @@ public interface WordRelationRepository extends JpaRepository<WordRelationEntity
     boolean existsByWordIdAndRelationType(Long wordId, String relationType);
     Optional<WordRelationEntity> findByWordIdAndRelatedWordIgnoreCase(Long wordId, String relatedWord);
     void deleteByWordIdAndRelationType(Long wordId, String relationType);
+    void deleteByRelatedWordIgnoreCaseAndRelationType(String relatedWord, String relationType);
     void deleteByWordId(Long wordId);
 }

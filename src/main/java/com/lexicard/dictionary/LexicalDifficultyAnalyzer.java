@@ -12,6 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -29,7 +30,7 @@ public class LexicalDifficultyAnalyzer {
             "have", "has", "had", "having", "will", "would", "shall", "should", "can", "could",
             "may", "might", "must", "ought", "not", "no", "yes", "just", "really", "very", "too",
             "someone", "somebody", "something", "anyone", "anybody", "anything", "everyone", "everybody",
-            "everything", "one", "ones", "all", "any", "some", "many", "much", "more", "most", "such"
+            "everything", "one", "ones", "all", "any", "some", "many", "much", "more", "most", "such", "know"
     );
     private static final Set<String> PHRASE_BOUNDARY_STOP = Set.of(
             "a", "an", "the", "this", "that", "these", "those", "i", "you", "he", "she", "it", "we", "they",
@@ -45,12 +46,23 @@ public class LexicalDifficultyAnalyzer {
             "into", "for", "with", "to", "after", "across", "along", "apart", "ahead", "aside", "by",
             "forward", "together", "under", "against", "upon"
     );
-    private static final Set<String> BAD_PHRASAL_START = Set.of(
-            "be", "have", "do", "say", "tell", "know", "think", "want", "need", "seem", "use"
+    private static final Set<String> PREPOSITIONAL_IDIOM_START = Set.of(
+            "in", "at", "by", "on", "for", "to", "with", "without", "under", "over", "out"
+    );
+    private static final Set<String> LIKELY_VERBS = Set.of(
+            "add", "allow", "back", "break", "bring", "build", "burn", "call", "carry", "catch", "check",
+            "come", "contribute", "cut", "deal", "deny", "die", "draw", "dress", "drive", "drop", "expose",
+            "fall", "figure", "fill", "find", "focus", "get", "give", "go", "grow", "hand", "hang", "hold",
+            "keep", "kick", "knock", "leave", "let", "lie", "look", "make", "move", "pass", "pay", "pick",
+            "play", "plot", "point", "pull", "push", "put", "rely", "replace", "result", "run", "send",
+            "set", "settle", "show", "shut", "sit", "slip", "slump", "slow", "sort", "speak", "stand",
+            "stick", "submit", "swear", "take", "talk", "tear", "tell", "think", "throw", "try", "turn",
+            "use", "wait", "wake", "walk", "wear", "withdraw", "work", "write"
     );
 
     private final WordNormalizer normalizer;
     private final DictionaryClient dictionaryClient;
+    private final Map<String, Pattern> phrasePatterns = new ConcurrentHashMap<>();
 
     public LexicalDifficultyAnalyzer(WordNormalizer normalizer, DictionaryClient dictionaryClient) {
         this.normalizer = normalizer;
@@ -62,19 +74,43 @@ public class LexicalDifficultyAnalyzer {
             String originalHeadword,
             Collection<String> knownHeadwords
     ) {
+        return findHardestExpressionCandidates(sourceText, originalHeadword, knownHeadwords)
+                .stream()
+                .findFirst();
+    }
+
+    public List<String> findHardestExpressionCandidates(
+            String sourceText,
+            String originalHeadword,
+            Collection<String> knownHeadwords
+    ) {
         List<String> tokens = tokenize(sourceText);
         if (tokens.size() < 2) {
-            return Optional.empty();
+            return List.of();
         }
 
-        String original = normalizer.clean(originalHeadword);
+        String original = normalizer.toBaseForm(originalHeadword);
+        String[] originalParts = original.split(" ");
+        if (originalParts.length >= 2 && originalParts.length <= 3
+                && PARTICLES.contains(originalParts[originalParts.length - 1])
+                && LIKELY_VERBS.contains(normalizer.lemmatizeSingle(originalParts[0]))) {
+            return List.of();
+        }
+        boolean phraseHeadword = originalParts.length > 1 && originalParts.length <= 6
+                && !FUNCTION_WORDS.contains(originalParts[0]);
         Map<String, Candidate> candidates = new LinkedHashMap<>();
         addSingleWordCandidates(tokens, candidates);
         addPhraseCandidates(tokens, sourceText.toLowerCase(Locale.ROOT), candidates);
         addKnownExpressionCandidates(sourceText, knownHeadwords, candidates);
-        candidates.values().removeIf(c -> normalizer.clean(c.text).equals(original));
+        candidates.values().removeIf(c -> {
+            String candidate = normalizer.toBaseForm(c.text);
+            if (candidate.equals(original)) {
+                return true;
+            }
+            return phraseHeadword && c.text.contains(" ") && containsPhrase(original, c.text);
+        });
         if (candidates.isEmpty()) {
-            return Optional.empty();
+            return List.of();
         }
 
         List<Candidate> selectedForFrequency = selectForFrequencyLookup(candidates.values());
@@ -82,12 +118,18 @@ public class LexicalDifficultyAnalyzer {
                 selectedForFrequency.stream().map(c -> c.text).toList());
 
         return selectedForFrequency.stream()
+                .filter(c -> c.type != CandidateType.WORD
+                        || isUsableWordFrequency(frequencies.get(c.text)))
                 .map(c -> c.withScore(difficultyScore(c, frequencies.get(c.text))))
                 .filter(c -> c.score > 0)
-                .max(Comparator.comparingDouble((Candidate c) -> c.score)
+                .sorted(Comparator.comparingDouble((Candidate c) -> c.score)
                         .thenComparingInt(c -> c.type.priority)
-                        .thenComparingInt(c -> c.text.split(" ").length))
-                .map(c -> c.text);
+                        .thenComparingInt(c -> c.text.split(" ").length)
+                        .reversed())
+                .map(c -> c.text)
+                .distinct()
+                .limit(12)
+                .toList();
     }
 
     private void addSingleWordCandidates(List<String> tokens, Map<String, Candidate> candidates) {
@@ -101,6 +143,11 @@ public class LexicalDifficultyAnalyzer {
                 continue;
             }
             candidates.putIfAbsent(lemma, new Candidate(lemma, CandidateType.WORD, 0));
+            // Keep the surface form too: dictionaries may know "unfazed" while the
+            // mechanically derived lemma "unfaze" is unusable as a card.
+            if (!lower.equals(lemma) && !FUNCTION_WORDS.contains(lower)) {
+                candidates.putIfAbsent(lower, new Candidate(lower, CandidateType.WORD, 0));
+            }
         }
     }
 
@@ -110,7 +157,7 @@ public class LexicalDifficultyAnalyzer {
                 List<String> parts = tokens.subList(start, start + length);
                 String first = parts.get(0).toLowerCase(Locale.ROOT);
                 String last = parts.get(parts.size() - 1).toLowerCase(Locale.ROOT);
-                if (first.contains("'") || last.contains("'")) {
+                if (parts.stream().anyMatch(part -> part.contains("'"))) {
                     continue;
                 }
 
@@ -118,15 +165,25 @@ public class LexicalDifficultyAnalyzer {
                 if (!containsPhrase(sourceText, raw)) {
                     continue;
                 }
-                if (length <= 4 && PARTICLES.contains(last)) {
+                boolean particleChain = parts.subList(1, parts.size()).stream()
+                        .allMatch(part -> PARTICLES.contains(part.toLowerCase(Locale.ROOT)));
+                if (length <= 3 && particleChain) {
                     String lemma = normalizer.lemmatizeSingle(first);
-                    if (!BAD_PHRASAL_START.contains(lemma) && !FUNCTION_WORDS.contains(lemma)) {
+                    if (LIKELY_VERBS.contains(lemma)) {
                         String phrasal = (lemma + raw.substring(first.length())).replaceAll("\\s+", " ");
                         candidates.merge(phrasal, new Candidate(phrasal, CandidateType.PHRASAL, 0), Candidate::stronger);
                     }
                 }
 
-                if (length <= 4 && !PHRASE_BOUNDARY_STOP.contains(first) && !PHRASE_BOUNDARY_STOP.contains(last)) {
+                // Generated collocations stay two words. Longer spans tend to be
+                // clause fragments ("parents feel reluctant"), not lexical units.
+                boolean regularExpression = length == 2
+                        && !PHRASE_BOUNDARY_STOP.contains(first) && !PHRASE_BOUNDARY_STOP.contains(last)
+                        && !FUNCTION_WORDS.contains(first) && !FUNCTION_WORDS.contains(last);
+                boolean prepositionalIdiom = length == 2
+                        && PREPOSITIONAL_IDIOM_START.contains(first)
+                        && !PHRASE_BOUNDARY_STOP.contains(last) && !FUNCTION_WORDS.contains(last);
+                if (regularExpression || prepositionalIdiom) {
                     candidates.merge(raw, new Candidate(raw, CandidateType.EXPRESSION, 0), Candidate::stronger);
                 }
             }
@@ -142,6 +199,7 @@ public class LexicalDifficultyAnalyzer {
             return;
         }
         String source = sourceText.toLowerCase(Locale.ROOT).replace('’', '\'');
+        List<String> sourceTokens = tokenize(sourceText);
         for (String known : knownHeadwords) {
             if (known == null) {
                 continue;
@@ -150,14 +208,41 @@ public class LexicalDifficultyAnalyzer {
             if (cleaned.length() < 3 || cleaned.length() > 80 || !cleaned.contains(" ")) {
                 continue;
             }
-            if (containsPhrase(source, cleaned)) {
-                candidates.merge(cleaned, new Candidate(cleaned, CandidateType.KNOWN_EXPRESSION, 0), Candidate::stronger);
+            if (containsPhrase(source, cleaned) || matchesInflectedKnownPhrase(sourceTokens, cleaned)) {
+                String candidate = normalizer.toBaseForm(cleaned);
+                candidates.merge(candidate, new Candidate(candidate, CandidateType.KNOWN_EXPRESSION, 0), Candidate::stronger);
             }
         }
     }
 
-    private static boolean containsPhrase(String text, String phrase) {
-        Pattern pattern = Pattern.compile("(?<![a-z])" + Pattern.quote(phrase) + "(?![a-z])");
+    private boolean matchesInflectedKnownPhrase(List<String> sourceTokens, String known) {
+        String[] parts = known.split(" ");
+        if (parts.length < 2 || parts.length > 5) {
+            return false;
+        }
+        String firstBase = normalizer.lemmatizeSingle(parts[0]);
+        for (int start = 0; start + parts.length <= sourceTokens.size(); start++) {
+            String actualFirst = sourceTokens.get(start).toLowerCase(Locale.ROOT);
+            if (!normalizer.lemmatizeSingle(actualFirst).equals(firstBase)) {
+                continue;
+            }
+            boolean matches = true;
+            for (int i = 1; i < parts.length; i++) {
+                if (!sourceTokens.get(start + i).equalsIgnoreCase(parts[i])) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (matches) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean containsPhrase(String text, String phrase) {
+        Pattern pattern = phrasePatterns.computeIfAbsent(phrase,
+                key -> Pattern.compile("(?<![a-z])" + Pattern.quote(key) + "(?![a-z])"));
         return pattern.matcher(text).find();
     }
 
@@ -167,7 +252,7 @@ public class LexicalDifficultyAnalyzer {
         addTop(result, values, CandidateType.PHRASAL, 4);
         addTop(result, values, CandidateType.EXPRESSION, 8, 2);
         addTop(result, values, CandidateType.EXPRESSION, 5, 3);
-        addTop(result, values, CandidateType.WORD, 10);
+        addTop(result, values, CandidateType.WORD, 30);
         return result;
     }
 
@@ -195,6 +280,12 @@ public class LexicalDifficultyAnalyzer {
                 .sorted(Comparator.comparingInt((Candidate c) -> c.text.length()).reversed())
                 .limit(limit)
                 .forEach(output::add);
+    }
+
+    private static boolean isUsableWordFrequency(Double frequency) {
+        // Zero means the lemma is not a real corpus word; a very high frequency
+        // means the word is too common to be the "hardest" item in a sentence.
+        return frequency == null || (frequency > 0.0 && frequency <= 200.0);
     }
 
     private static double difficultyScore(Candidate candidate, Double frequency) {

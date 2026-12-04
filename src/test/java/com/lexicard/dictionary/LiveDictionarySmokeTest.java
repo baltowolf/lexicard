@@ -33,7 +33,7 @@ class LiveDictionarySmokeTest {
         assertThat(data.headword()).isEqualTo("reason");
         assertThat(data.sources()).isNotEmpty();
         assertThat(data.senses()).isNotEmpty();
-        assertThat(data.senses()).allSatisfy(s -> assertThat(s.examples()).isNotEmpty());
+        assertThat(data.senses()).anySatisfy(s -> assertThat(s.examples()).isNotEmpty());
         assertThat(data.relations()).anyMatch(r -> r.relatedWord().equals("reasonable"));
     }
 

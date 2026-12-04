@@ -30,7 +30,7 @@ class DictionaryClientLogicTest {
     }
 
     @Test
-    void ranksImportantSensesFirstAndDropsEmptyExampleSensesWhenExamplesExist() {
+    void ranksImportantSensesFirstWithoutDiscardingLexicalRelations() {
         SourceEntry oxford = new SourceEntry();
         oxford.sourceName = "Oxford";
         oxford.senses.add(new ParsedSense(
@@ -43,7 +43,7 @@ class DictionaryClientLogicTest {
 
         List<RankedSense> ranked = client.rankAndEnsureExamples(List.of(wiktionary, oxford), List.of());
 
-        assertThat(ranked).hasSize(1);
+        assertThat(ranked).hasSize(2);
         assertThat(ranked.get(0).definition()).isEqualTo("primary cause");
         assertThat(ranked.get(0).examples()).containsExactly("The main reason is cost.");
         assertThat(ranked.get(0).synonyms()).containsExactly("cause", "motive");

@@ -103,4 +103,32 @@ class CambridgeOxfordParserTest {
         assertThat(e.idioms).hasSize(1);
         assertThat(e.idioms.get(0).phrase()).isEqualTo("it stands to reason");
     }
+
+    @Test
+    void takesOppositeOfHeadwordFromOxfordWordFamily() {
+        String html = """
+                <html><body>
+                <div id="entryContent"><div class="entry">
+                  <div class="top-container">
+                    <h1 class="headword">happy</h1>
+                    <span class="pos">adjective</span>
+                  </div>
+                  <span unbox="wordfamily"><span class="body"><ul class="ul">
+                    <li class="li"><span class="p"><span class="wfw">happy</span>
+                      <span class="wfp">adjective</span> <span class="wfo">(≠ unhappy)</span></span></li>
+                    <li class="li"><span class="p"><span class="wfw">happily</span>
+                      <span class="wfp">adverb</span> <span class="wfo">(≠ unhappily)</span></span></li>
+                  </ul></span></span>
+                  <ol class="senses_multiple">
+                    <li class="sense"><span class="def">feeling pleasure</span></li>
+                  </ol>
+                </div></div>
+                </body></html>
+                """;
+
+        Optional<SourceEntry> parsed = parser.parseOxford(Jsoup.parse(html), "happy");
+
+        assertThat(parsed).isPresent();
+        assertThat(parsed.get().senses.get(0).antonyms()).containsExactly("unhappy");
+    }
 }

@@ -97,6 +97,14 @@ function initTheme() {
     });
 }
 
+function isSentenceText(text) {
+    if (!text) return false;
+    const trimmed = text.trim();
+    const tokens = trimmed.split(/\s+/);
+    if (tokens.length >= 7) return true;
+    return tokens.length >= 4 && /[.!?]["']?$/.test(trimmed);
+}
+
 function ratingLabel(r) {
     if (r === 'GOOD') return 'Хорошо';
     if (r === 'SO_SO') return 'Так себе';
@@ -154,7 +162,15 @@ function renderSenseLexicalChips(title, items, className) {
 }
 
 function renderFullCard(card, { mode = 'library' } = {}) {
-    const senses = card.senses || [];
+    const allSenses = card.senses || [];
+    const familyRelations = (card.relations || []).filter((r) => r.relationType !== 'EXTRACTED');
+    const extractedRelations = (card.relations || []).filter((r) => r.relationType === 'EXTRACTED');
+    const sentenceCard = isSentenceText(card.originalInput || card.headword);
+    // For an imported sentence the Russian translation is an example, not a meaning.
+    // When the extracted word already carries that example, do not show the sentence twice.
+    const senses = sentenceCard && extractedRelations.length
+            ? allSenses.filter((s) => s.source !== 'Yandex')
+            : allSenses;
     const initialCount = 4;
     const hasMore = senses.length > initialCount;
 
@@ -167,7 +183,9 @@ function renderFullCard(card, { mode = 'library' } = {}) {
                 ${s.cefrLevel ? `<span class="cefr cefr-${escapeHtml(s.cefrLevel)}">${escapeHtml(s.cefrLevel)}</span>` : ''}
                 <span class="src-tag">${escapeHtml(s.source)}</span>
             </div>
-            <div class="sense-def">${escapeHtml(s.definition)}</div>
+            ${!(s.source === 'Yandex' && isSentenceText(card.originalInput || card.headword)) ? `
+                <div class="sense-def">${escapeHtml(s.definition)}</div>
+            ` : ''}
             ${renderSenseLexicalChips('Синонимы значения', s.synonyms, 'sense-synonyms')}
             ${renderSenseLexicalChips('Антонимы значения', s.antonyms, 'sense-antonyms')}
             ${(s.examples && s.examples.length) ? `
@@ -180,8 +198,6 @@ function renderFullCard(card, { mode = 'library' } = {}) {
         </div>
     `).join('');
 
-    const familyRelations = (card.relations || []).filter((r) => r.relationType !== 'EXTRACTED');
-    const extractedRelations = (card.relations || []).filter((r) => r.relationType === 'EXTRACTED');
     const familyHtml = familyRelations.length ? `
         <div class="ctx-block">
             <div class="ctx-title">Связанные слова (Word Family)</div>
@@ -214,6 +230,9 @@ function renderFullCard(card, { mode = 'library' } = {}) {
                             ${escapeHtml(r.relatedWord)} ${r.existingCardId ? '✓' : '+'}
                         </button>
                         ${r.shortDefinition ? `<div class="family-def">${escapeHtml(r.shortDefinition)}</div>` : ''}
+                        ${r.example ? `<div class="family-ex">${renderContextExample(r.example, {
+                            cardId: card.id, kind: 'relation', referenceId: r.id, translation: r.exampleTranslation
+                        })}</div>` : ''}
                     </div>
                 `).join('')}
             </div>
@@ -541,7 +560,7 @@ function renderLibrary() {
                     <span class="mini-word">${escapeHtml(w.headword)}</span>
                     <span class="status-pill status-${w.lastRating || 'NEW'}">${ratingLabel(w.lastRating)}</span>
                 </div>
-                ${top ? `<div class="mini-def">${escapeHtml(top.definition)}</div>` : ''}
+                ${top && !(top.source === 'Yandex' && isSentenceText(w.originalInput || w.headword)) ? `<div class="mini-def">${escapeHtml(top.definition)}</div>` : ''}
                 ${ex ? `<div class="mini-ex">«${escapeHtml(ex)}»</div>` : ''}
                 <div class="mini-meta">
                     <span>${w.cefrLevel || '—'} · ${w.senses?.length || 0} знач.</span>
@@ -731,14 +750,20 @@ function switchTab(tab) {
 
 async function reloadBackgroundEnrichment() {
     const active = state.words.find((w) => w.id === state.activeCardId);
-    if (!active || active.enrichmentStatus === 'DONE') return;
+    if (!active || !['PENDING', 'PROCESSING'].includes(active.enrichmentStatus)) return;
     try {
         const updated = await api(`/api/words/${active.id}`);
         replaceWordInState(updated);
-        if (updated.enrichmentStatus === 'DONE'
+        if (updated.enrichmentStatus === 'DONE') {
+            const words = await api('/api/words');
+            state.words = words;
+            if (!['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+                renderLibrary();
+            }
+            await refreshStats();
+        } else if (updated.enrichmentStatus === 'FAILED'
                 && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
             renderLibrary();
-            await refreshStats();
         }
     } catch (e) {
         // Background refresh must never interrupt reading or review.

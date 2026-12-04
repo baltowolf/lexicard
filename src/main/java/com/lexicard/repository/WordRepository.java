@@ -17,8 +17,13 @@ public interface WordRepository extends JpaRepository<WordEntity, Long> {
 
     List<WordEntity> findAllByOrderByCreatedAtDesc();
 
-    @Query("SELECT w.headword FROM WordEntity w")
-    List<String> findAllHeadwords();
+    interface HeadwordInfo {
+        Long getId();
+        String getHeadword();
+    }
+
+    @Query("SELECT w.id AS id, w.headword AS headword FROM WordEntity w")
+    List<HeadwordInfo> findAllHeadwordInfo();
 
     @Query("""
         SELECT w.id FROM WordEntity w

@@ -2,6 +2,7 @@ package com.lexicard.model;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.util.Locale;
 
 @Entity
 @Table(name = "words")
@@ -13,6 +14,9 @@ public class WordEntity {
 
     @Column(nullable = false, unique = true)
     private String headword;
+
+    @Column(name = "normalized_headword", nullable = false)
+    private String normalizedHeadword;
 
     @Column(name = "original_input")
     private String originalInput;
@@ -159,4 +163,11 @@ public class WordEntity {
     public void setDictionaryEnrichedAt(Instant dictionaryEnrichedAt) { this.dictionaryEnrichedAt = dictionaryEnrichedAt; }
     public Instant getNextEnrichmentAt() { return nextEnrichmentAt; }
     public void setNextEnrichmentAt(Instant nextEnrichmentAt) { this.nextEnrichmentAt = nextEnrichmentAt; }
+    public String getNormalizedHeadword() { return normalizedHeadword; }
+
+    @PrePersist
+    @PreUpdate
+    void normalizeHeadword() {
+        this.normalizedHeadword = headword == null ? null : headword.toLowerCase(Locale.ROOT);
+    }
 }

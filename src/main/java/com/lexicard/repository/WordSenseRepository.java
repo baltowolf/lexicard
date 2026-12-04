@@ -7,5 +7,6 @@ import java.util.List;
 
 public interface WordSenseRepository extends JpaRepository<WordSenseEntity, Long> {
     List<WordSenseEntity> findByWordIdOrderBySortOrderAsc(Long wordId);
+    long countByWordId(Long wordId);
     void deleteByWordId(Long wordId);
 }

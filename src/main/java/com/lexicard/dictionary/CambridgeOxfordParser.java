@@ -78,9 +78,6 @@ public class CambridgeOxfordParser {
                         ".daccord_b ul.hul-u li.t-i > a, .synonyms .t-i > a");
                 LinkedHashSet<String> senseAntonyms = lexicalItems(defBlock,
                         ".antonyms .t-i > a, .opposites .t-i > a, [data-tab='antonyms'] .t-i > a");
-                entry.synonyms.addAll(senseSynonyms);
-                entry.antonyms.addAll(senseAntonyms);
-
                 entry.senses.add(new ParsedSense(
                         pos,
                         cefr,
@@ -182,9 +179,6 @@ public class CambridgeOxfordParser {
                     "[unbox=opposites] .body > .unbox, [unbox=antonyms] .body > .unbox, .opposites .body > .unbox, .antonyms .body > .unbox");
             senseSynonyms.removeIf(s -> s.equalsIgnoreCase(expectedQuery));
             senseAntonyms.removeIf(s -> s.equalsIgnoreCase(expectedQuery));
-            entry.synonyms.addAll(senseSynonyms);
-            entry.antonyms.addAll(senseAntonyms);
-
             entry.senses.add(new ParsedSense(
                     pos,
                     cefr,
@@ -222,6 +216,7 @@ public class CambridgeOxfordParser {
         // Opposites / antonyms (Oxford places these next to the relevant sense).
         entry.antonyms.addAll(lexicalItems(entryEl,
                 "[unbox=opposites] .body > .unbox, [unbox=antonyms] .body > .unbox, .opposites .body > .unbox, .antonyms .body > .unbox"));
+        addWordFamilyOpposite(entryEl, entry.resolvedHeadword, entry);
         entry.antonyms.removeIf(s -> s.equalsIgnoreCase(expectedQuery));
 
         // Idioms
@@ -249,6 +244,40 @@ public class CambridgeOxfordParser {
             }
         }
         return out;
+    }
+
+    private static void addWordFamilyOpposite(Element entryEl, String headword, SourceEntry entry) {
+        for (Element word : entryEl.select("[unbox=wordfamily] .wfw")) {
+            if (!word.text().trim().equalsIgnoreCase(headword)) {
+                continue;
+            }
+            Element row = word.closest(".p");
+            Element marker = row == null ? null : row.selectFirst(".wfo");
+            if (marker == null) {
+                continue;
+            }
+            String text = marker.text();
+            int sign = text.indexOf("≠");
+            if (sign < 0) {
+                continue;
+            }
+            String opposite = text.substring(sign + 1)
+                    .replaceAll("[()\\s]", "")
+                    .trim()
+                    .toLowerCase(Locale.ROOT);
+            if (opposite.isBlank() || opposite.equalsIgnoreCase(headword)) {
+                continue;
+            }
+            entry.antonyms.add(opposite);
+            if (!entry.senses.isEmpty() && entry.senses.get(0).antonyms().isEmpty()) {
+                ParsedSense first = entry.senses.get(0);
+                entry.senses.set(0, new ParsedSense(
+                        first.partOfSpeech(), first.cefrLevel(), first.grammarInfo(), first.definition(),
+                        first.examples(), first.source(), first.positionInSource(), first.synonyms(),
+                        List.of(opposite)));
+            }
+            return;
+        }
     }
 
     private static LinkedHashSet<String> lexicalItems(Element root, String selector) {

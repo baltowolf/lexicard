@@ -150,6 +150,11 @@ public class WordNormalizer {
             "interested", "bored", "worried", "wicked", "naked", "sacred", "beloved"
     );
 
+    private static final Set<String> SILENT_E_CH_NOUNS = Set.of(
+            "ache", "cache", "headache", "toothache", "backache", "stomachache", "earache",
+            "heartache", "mustache", "moustache", "avalanche", "niche", "quiche", "cliche"
+    );
+
     public String clean(String raw) {
         if (raw == null) {
             return "";
@@ -221,7 +226,7 @@ public class WordNormalizer {
         if (w.endsWith("ing") && w.length() > 5) {
             String stem = w.substring(0, w.length() - 3);
             if (stem.length() >= 3 && stem.charAt(stem.length() - 1) == stem.charAt(stem.length() - 2)
-                    && !isVowel(stem.charAt(stem.length() - 1))) {
+                    && isDoublingConsonant(stem.charAt(stem.length() - 1))) {
                 return stem.substring(0, stem.length() - 1);
             }
             if (needsSilentE(stem)) {
@@ -232,13 +237,23 @@ public class WordNormalizer {
         if (w.endsWith("ed") && w.length() > 4) {
             String stem = w.substring(0, w.length() - 2);
             if (stem.length() >= 3 && stem.charAt(stem.length() - 1) == stem.charAt(stem.length() - 2)
-                    && !isVowel(stem.charAt(stem.length() - 1))) {
+                    && isDoublingConsonant(stem.charAt(stem.length() - 1))) {
                 return stem.substring(0, stem.length() - 1);
+            }
+            if ((w.endsWith("ased") || w.endsWith("ised") || w.endsWith("osed") || w.endsWith("used"))
+                    && !stem.endsWith("cus")) {
+                return stem + "e";
+            }
+            if (stem.endsWith("cus")) {
+                return stem;
             }
             if (needsSilentE(stem)) {
                 return stem + "e";
             }
             return stem;
+        }
+        if (w.endsWith("s") && SILENT_E_CH_NOUNS.contains(w.substring(0, w.length() - 1))) {
+            return w.substring(0, w.length() - 1);
         }
         if ((w.endsWith("ches") || w.endsWith("shes") || w.endsWith("sses")
                 || w.endsWith("xes") || w.endsWith("zes")) && w.length() > 4) {
@@ -248,6 +263,10 @@ public class WordNormalizer {
             return w.substring(0, w.length() - 1);
         }
         return w;
+    }
+
+    private boolean isDoublingConsonant(char c) {
+        return "bdgmnprt".indexOf(c) >= 0;
     }
 
     private boolean isVowel(char c) {

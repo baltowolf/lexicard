@@ -2,10 +2,14 @@ package com.lexicard.controller;
 
 import com.lexicard.dictionary.DictionaryClient;
 import com.lexicard.dictionary.DictionaryModels.AggregatedLookup;
+import com.lexicard.dictionary.DictionaryModels.ParsedRelated;
 import com.lexicard.dictionary.DictionaryModels.RankedSense;
 import com.lexicard.dictionary.TranslationClient;
+import com.lexicard.model.EnrichmentStatus;
 import com.lexicard.model.WordEntity;
+import com.lexicard.model.WordRelationEntity;
 import com.lexicard.model.WordSenseEntity;
+import com.lexicard.repository.WordRelationRepository;
 import com.lexicard.repository.WordRepository;
 import com.lexicard.repository.WordSenseRepository;
 import com.lexicard.service.WordService;
@@ -13,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -27,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -57,6 +63,9 @@ class WordImportIntegrationTest {
 
     @Autowired
     private WordSenseRepository senseRepository;
+
+    @Autowired
+    private WordRelationRepository relationRepository;
 
     @Test
     void importsPhrasesAndSentencesAndSkipsDuplicates() throws Exception {
@@ -98,6 +107,27 @@ class WordImportIntegrationTest {
     }
 
     @Test
+    void normalizesImportedPhrasesBeforeDuplicateCheck() throws Exception {
+        mockMvc.perform(post("/api/words/import")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"items":[
+                                  {"text":"gave up","translation":"сдался","lang":"en-ru"},
+                                  {"text":"give up","translation":"сдаться","lang":"en-ru"}
+                                ]}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.imported").value(1))
+                .andExpect(jsonPath("$.duplicates").value(1));
+
+        mockMvc.perform(get("/api/words").param("q", "give up"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].headword").value("give up"))
+                .andExpect(jsonPath("$[0].originalInput").value("gave up"));
+    }
+
+    @Test
     void extractsRareWordAsSeparateLinkedCardAndTranslatesItsExamples() throws Exception {
         mockMvc.perform(post("/api/words/import")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -112,7 +142,9 @@ class WordImportIntegrationTest {
             for (String term : invocation.<java.util.Collection<String>>getArgument(0)) {
                 result.put(term, switch (term) {
                     case "weep" -> 3.014342;
-                    case "cemetery" -> 7.761667;
+                    // Rarer according to the model, but absent from the mocked dictionaries:
+                    // extraction must fall back to the next plausible candidate.
+                    case "cemetery" -> 0.5;
                     default -> 10_000.0;
                 });
             }
@@ -123,7 +155,8 @@ class WordImportIntegrationTest {
                 List.of(), List.of("cry"), List.of(), List.of(
                 new RankedSense("verb", "C1", null, "to cry", List.of("She was weeping."),
                         "Oxford", 80, List.of("cry"), List.of("laugh"))),
-                List.of(), List.of("laugh"));
+                List.of(new ParsedRelated("weeper", "noun", "DERIVATION", null, null, 1)),
+                List.of("laugh"));
         when(dictionaryClient.lookupExact("weep")).thenReturn(Optional.of(weepLookup));
         when(translationClient.translateToRussian("She was weeping."))
                 .thenReturn(Optional.of("Она плакала."));
@@ -184,5 +217,85 @@ class WordImportIntegrationTest {
                 .andExpect(jsonPath("$.senses[0].definition").value("something left by earlier generations"))
                 .andExpect(jsonPath("$.senses[0].examples[0].text").value("The legacy was preserved."))
                 .andExpect(jsonPath("$.senses[0].examples[0].translation").value("Наследие было сохранено."));
+    }
+
+    @Test
+    void emptyDictionaryLookupIsRetryableAndDoesNotEraseExistingSense() {
+        WordEntity word = new WordEntity();
+        word.setHeadword("legacy-empty");
+        word.setSourcesJson("[\"Oxford\"]");
+        WordEntity saved = wordRepository.save(word);
+        WordSenseEntity sense = new WordSenseEntity();
+        sense.setWord(saved);
+        sense.setSortOrder(1);
+        sense.setDefinition("existing definition");
+        sense.setSource("Oxford");
+        senseRepository.save(sense);
+        when(dictionaryClient.lookupExact("legacy-empty")).thenReturn(Optional.empty());
+
+        wordService.enrichCard(saved.getId());
+
+        WordEntity refreshed = wordRepository.findById(saved.getId()).orElseThrow();
+        assertThat(refreshed.getEnrichmentStatus()).isEqualTo(EnrichmentStatus.FAILED);
+        assertThat(refreshed.getEnrichmentAttempts()).isEqualTo(1);
+        assertThat(refreshed.getDictionaryEnrichedAt()).isNull();
+        assertThat(senseRepository.findByWordIdOrderBySortOrderAsc(saved.getId()))
+                .extracting(WordSenseEntity::getDefinition)
+                .containsExactly("existing definition");
+    }
+
+    @Test
+    void partialLookupMergesContentAndKeepsExistingSenseIdsAndRelations() {
+        WordEntity word = new WordEntity();
+        word.setHeadword("merge-word");
+        word.setSourcesJson("[\"Oxford\"]");
+        WordEntity saved = wordRepository.save(word);
+        WordSenseEntity oldSense = new WordSenseEntity();
+        oldSense.setWord(saved);
+        oldSense.setSortOrder(1);
+        oldSense.setDefinition("old sense");
+        oldSense.setSynonymsJson("[\"old-synonym\"]");
+        oldSense.setSource("Oxford");
+        oldSense = senseRepository.save(oldSense);
+        long oldSenseId = oldSense.getId();
+        WordRelationEntity oldRelation = new WordRelationEntity();
+        oldRelation.setWord(saved);
+        oldRelation.setRelatedWord("old-family");
+        oldRelation.setRelationType("DERIVATION");
+        relationRepository.save(oldRelation);
+
+        AggregatedLookup lookup = new AggregatedLookup(
+                "merge-word", false, null, null, null, null, null, List.of("Cambridge"),
+                List.of(), List.of(), List.of(),
+                List.of(new RankedSense("noun", null, null, "new sense", List.of(), "Cambridge", 50)),
+                List.of(new ParsedRelated("new-family", "noun", "DERIVATION", null, null, 1)),
+                List.of());
+        when(dictionaryClient.lookupExact("merge-word")).thenReturn(Optional.of(lookup));
+
+        wordService.enrichCard(saved.getId());
+
+        List<WordSenseEntity> senses = senseRepository.findByWordIdOrderBySortOrderAsc(saved.getId());
+        assertThat(senses).hasSize(2);
+        assertThat(senses).anyMatch(s -> s.getId().equals(oldSenseId)
+                && s.getDefinition().equals("old sense")
+                && s.getSynonymsJson().contains("old-synonym"));
+        assertThat(senses).anyMatch(s -> s.getDefinition().equals("new sense"));
+        assertThat(relationRepository.findByWordIdOrderByFrequencyDescIdAsc(saved.getId()))
+                .extracting(WordRelationEntity::getRelatedWord)
+                .containsExactlyInAnyOrder("old-family", "new-family");
+        assertThat(wordRepository.findById(saved.getId()).orElseThrow().getEnrichmentStatus())
+                .isEqualTo(EnrichmentStatus.DONE);
+    }
+
+    @Test
+    void normalizedHeadwordIsCaseInsensitivelyUniqueInDatabase() {
+        WordEntity first = new WordEntity();
+        first.setHeadword("CaseWord");
+        wordRepository.saveAndFlush(first);
+
+        WordEntity duplicate = new WordEntity();
+        duplicate.setHeadword("caseword");
+        assertThatThrownBy(() -> wordRepository.saveAndFlush(duplicate))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 }
